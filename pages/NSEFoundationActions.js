@@ -1418,7 +1418,7 @@ export class NSEFoundationActions {
      *  mandatory "Reason for amend" in the Workflow-Summary popup → popup Submit.
      *  The CXO returns to its overview at Pending Approval; the caller approves
      *  to Released. Same CXO id (amend edits in place, unlike Clone). */
-    async amendCxo(data) {
+    async amendCxo(data, { onFormOpen = null } = {}) {
         const more = this.page.locator(`xpath=${IL.intakeMoreBtn}`).first(); // generic header More
         await more.waitFor({ state: 'visible', timeout: 120000 });
         await more.click();
@@ -1432,6 +1432,7 @@ export class NSEFoundationActions {
         await this.page.waitForLoadState('domcontentloaded');
         await this.waitForCreatePageLoaded().catch(() => {});
         await this.page.waitForTimeout(1500);
+        if (onFormOpen) await onFormOpen();
 
         // Make a real edit so the amend is meaningful — append to the title.
         const current = await this.getTitleValue();
@@ -2626,7 +2627,7 @@ export class NSEFoundationActions {
     // Opens the Draft's editable form (Edit), tweaks the title so the edit is
     // real, then submits through the usual Workflow-Summary popup → back to
     // Pending Approval, re-triggering the approval workflow.
-    async editAndResubmitDraftIntake(data) {
+    async editAndResubmitDraftIntake(data, { onFormOpen = null } = {}) {
         // A Draft has no header Edit button — open it from the More dropdown.
         const more = this.page.locator(`xpath=${IL.intakeMoreBtn}`).first();
         await more.waitFor({ state: 'visible', timeout: 120000 });
@@ -2640,6 +2641,7 @@ export class NSEFoundationActions {
         await this.waitForCreatePageLoaded().catch(() => {});
         await this.page.waitForTimeout(1500);
         await this.closeAskAieraIfVisible().catch(() => {});
+        if (onFormOpen) await onFormOpen();
 
         // Make a genuine edit — append to the document title.
         const title = this.page.locator(IL.intakeTitle).first();
@@ -2874,7 +2876,7 @@ export class NSEFoundationActions {
     /** More → Amend (Released intake) → editable pre-filled form → change the
      *  line-item qty, append "automation amended" to the title → submit through
      *  the workflow popup. Leaves the intake in its amend-approval state. */
-    async amendIntake(data, newQty = '150') {
+    async amendIntake(data, newQty = '150', { onFormOpen = null } = {}) {
         const more = this.page.locator(`xpath=${IL.intakeMoreBtn}`).first();
         await more.waitFor({ state: 'visible', timeout: 120000 });
         await more.click();
@@ -2888,6 +2890,7 @@ export class NSEFoundationActions {
         await this.waitForCreatePageLoaded().catch(() => {});
         await this.page.waitForTimeout(1500);
         await this.closeAskAieraIfVisible().catch(() => {});
+        if (onFormOpen) await onFormOpen();
 
         // Change the line item quantity.
         await this.changeIntakeLineItemQty(newQty);
@@ -10811,7 +10814,7 @@ export class NSEFoundationActions {
      * A Draft has no header Edit button; the action lives in the More dropdown,
      * same as the rejected-CXO path.
      */
-    async editDraftCxoAndSubmit(suffix = ' - draft edit') {
+    async editDraftCxoAndSubmit(suffix = ' - draft edit', { onFormOpen = null } = {}) {
         const more = this.page.locator(`xpath=${IL.intakeMoreBtn}`).first();
         await more.waitFor({ state: 'visible', timeout: 120000 });
         await more.click();
@@ -10825,6 +10828,7 @@ export class NSEFoundationActions {
         await this.page.waitForLoadState('domcontentloaded').catch(() => {});
         await this.waitForCreatePageLoaded().catch(() => {});
         await this.page.waitForTimeout(1500);
+        if (onFormOpen) await onFormOpen();
 
         const current = await this.getTitleValue();
         const newTitle = `${current}${suffix}`;
@@ -10836,6 +10840,84 @@ export class NSEFoundationActions {
         await this.page.waitForTimeout(2000);
         console.log(`[CXO] Draft edited & submitted → title="${newTitle}"`);
         return newTitle;
+    }
+
+    // ── Summary carry-forward (CXO / Intake / RFX) ────────────────────────────
+    //
+    // The "Summary of the document" textarea is the same control on the CXO,
+    // Intake and RFX create / edit / amend forms. On every overview it renders
+    // as a "Transaction Summary" card whose next line is the summary text
+    // (verified live on RFX-26-752, 2026-12-02).
+
+    /** Assert the open create/edit/amend form's summary field holds `expected`. */
+    async assertFormSummary(expected) {
+        await expect(this.page.locator(L.cxoSummary).first())
+            .toHaveValue(expected, { timeout: 120000 });
+    }
+
+    /** Assert the overview's "Transaction Summary" card shows `expected`. */
+    async assertOverviewSummary(expected) {
+        await expect.poll(async () => {
+            const body = await this.page.locator('body').innerText().catch(() => '');
+            const m = body.match(/Transaction Summary\s*\n+([^\n]*)/);
+            return m ? m[1].trim() : null;
+        }, { message: 'overview Transaction Summary', timeout: 120000 }).toBe(expected);
+    }
+
+    /** New Sourcing event form: replace the summary (pre-filled from the intake). */
+    async fillSourcingSummary(text) {
+        const f = this.page.locator(L.cxoSummary).first();
+        await f.waitFor({ state: 'visible', timeout: 120000 });
+        console.log(`[Sourcing] summary pre-filled with "${await f.inputValue().catch(() => '')}"`);
+        await f.fill(text);
+        await this.page.waitForTimeout(300);
+    }
+
+    /** Released RFX → More → Amend (/quote-requests/{id}/amend) → Submit, filling
+     *  "Reason for amend" if the Workflow-Summary popup asks for it → overview. */
+    async amendRfx({ onFormOpen = null } = {}) {
+        await this.page.locator(`xpath=${L.rfxMoreBtn}`).first().click({ timeout: 120000 });
+        await this.page.locator('[role="menuitem"]', { hasText: /^\s*Amend\s*$/ }).first()
+            .click({ timeout: 120000 });
+        await this.page.waitForURL(/\/quote-requests\/[^\/]+\/amend/, { timeout: 120000 });
+        await this.page.waitForLoadState('domcontentloaded').catch(() => {});
+        await this.page.locator(L.cxoSummary).first().waitFor({ state: 'visible', timeout: 120000 });
+        await this.page.waitForTimeout(1500);
+        if (onFormOpen) await onFormOpen();
+
+        const btn = this.page.locator(`xpath=${L.sourcingSubmitBtn}`).first();
+        await btn.scrollIntoViewIfNeeded();
+        await btn.click();
+
+        const reason = this.page.locator(`xpath=${IL.cxoAmendReasonField}`).first();
+        if (await reason.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false)) {
+            await reason.fill('Amended by automation');
+        }
+        // Unlike the first submit, the amend popup leaves every workflow step's
+        // approver empty ("Select Users"), and Submit stays disabled until each
+        // is set. Same people-picker as the intake's purchaser assignment.
+        const pickers = this.page.getByRole('dialog').getByRole('combobox').filter({ hasText: 'Select Users' });
+        // The Steps list renders after the reason box; wait for it before counting.
+        await pickers.first().waitFor({ state: 'visible', timeout: 120000 }).catch(() => {});
+        console.log(`[RFX] amend popup: ${await pickers.count()} empty approver step(s)`);
+        const admin = this.page.locator(
+            '[data-value="NSEF Support Admin"], [role="option"]:has-text("NSEF Support Admin")').first();
+        for (let i = 0; i < 10 && await pickers.count(); i++) {
+            await pickers.first().click();
+            if (!await admin.waitFor({ state: 'visible', timeout: 30000 }).then(() => true, () => false)) {
+                const opts = await this.page.locator('[role="option"], [data-value]').allInnerTexts();
+                throw new Error(`[RFX amend] "NSEF Support Admin" not offered; options: ${JSON.stringify(opts.slice(0, 20))}`);
+            }
+            await admin.click();
+            await this.page.keyboard.press('Escape');
+            await this.page.waitForTimeout(800);
+        }
+        const dlgSubmit = this.page.locator(`xpath=${IL.cxoAmendPopupSubmit}`).first();
+        await expect(dlgSubmit).toBeEnabled({ timeout: 120000 });
+        await dlgSubmit.click();
+        await expect(this.page).toHaveURL(/\/quote-requests\/[^\/]+\/overview/, { timeout: 120000 });
+        await this._quiet('rfx amend');
+        console.log('[RFX] Amend submitted');
     }
 
     /** Is a Save-as-draft control present on the current create page? */
