@@ -546,6 +546,7 @@ export const NSEFoundation_Locators = {
     auditPickerNextMonth:   '.ant-picker-header-next-btn',
     auditPickerHeaderView:  '.ant-picker-header-view',   // month/year title — changes on page turn
     auditExportBtn:         'button:has(img[alt="export icon"])',
+    auditGenerateReportBtn: '//button[normalize-space(.)="Generate Report"]',
     // Hover target when the button is disabled (Ant's disabled-tooltip wrapper)
     auditExportDisabledWrap:'span.ant-tooltip-disabled-compatible-wrapper:has(img[alt="export icon"])',
     auditVisibleTooltip:    '.ant-tooltip:not(.ant-tooltip-hidden)',

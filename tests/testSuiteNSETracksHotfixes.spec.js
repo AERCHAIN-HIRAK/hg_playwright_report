@@ -80,6 +80,7 @@ test.describe('NSE Tracks & Hotfixes › Audit Logs (Org Settings)', () => {
         const from = new Date(today);
         from.setDate(from.getDate() - 90);
         await a.setAuditDateRange(from, today);
+        await a.clickAuditGenerateReport();   // Export stays disabled until this
 
         await a.exportAuditLogsAndVerifyExcel(testInfo);
     });
@@ -188,7 +189,8 @@ test.describe('NSE Tracks & Hotfixes › Budget Transfer', () => {
 // ── Tracks: Advance on a non-PO CXO, adjusted on the CXO invoice ─────────────
 // Non-PO CXO of V = 200000 → Advance for 250000 is blocked by budget → Advance
 // for V/2 → Review → Accounted → + Payment 100000 → Paid → CXO invoice for V
-// with that advance selected → view page shows Paid 100000 / Balance 100000.
+// with that advance selected → view page shows Paid 100000. (The non-PO invoice
+// has no Balance field any more - removed on purpose, so it is not checked.)
 test.describe('NSE Tracks & Hotfixes › Advance against non-PO CXO', () => {
 
     const V = data.nonPoInvoice.cxoValue;   // 200000
@@ -252,7 +254,6 @@ test.describe('NSE Tracks & Hotfixes › Advance against non-PO CXO', () => {
         await a.submitInvoice();
 
         expect(await a.readNonPoTotal('Paid Amount'), 'Paid Amount on the invoice').toBe(PAID);
-        expect(await a.readNonPoTotal('Balance'), 'Balance on the invoice').toBe(V - PAID);
     });
 });
 

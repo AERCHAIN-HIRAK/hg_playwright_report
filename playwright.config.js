@@ -28,11 +28,12 @@ export default defineConfig({
   // PW_RETRIES=0 turns it off for local debugging.
   retries: Number(process.env.PW_RETRIES ?? 1),
 
-  // Whole-test budget. Generous on purpose: on a slow network a single page
-  // can take 1-2 min, and chain tests run several pages. A test that sets its
-  // own test.setTimeout() keeps that value. A truly stuck test still fails here
-  // so the run finishes and reports.
-  timeout: 30 * 60 * 1000,
+  // Whole-test budget for tests that set none of their own. Chain specs set
+  // theirs via test.describe.configure / test.setTimeout and keep it. 10 min
+  // still covers several 2-min slow pages, but a hung test (Advance Payments
+  // stalled silently on 2026-12-03) now costs 10 min instead of 30, x2 with the
+  // retry. Was 30 min from 2026-11-26.
+  timeout: 10 * 60 * 1000,
 
   // Auto-retrying assertions (expect(locator).toBeVisible(), etc.) keep
   // retrying for up to 2 min, so a slow page is not reported as a failure.
@@ -63,8 +64,14 @@ export default defineConfig({
     // 2026-09-15. Screenshots and the error-context DOM snapshot still survive,
     // and those are what actually diagnose failures here. Default is unchanged.
     video: process.env.PW_LIGHT ? 'off' : 'retain-on-failure',
-    // Trace on failure even if a run forgets the `--trace on` CLI flag.
-    trace: process.env.PW_LIGHT ? 'off' : 'retain-on-failure',
+    // Trace is OFF by default. On Playwright 1.58.2 the post-failure step that
+    // merges the trace pieces into trace.zip never finishes: the worker sits idle
+    // with the browser already closed until the whole-test timeout fires, then the
+    // next test starts. Every failed test lost ~10 min this way (2026-12-03/04 runs),
+    // and the trace.zip it left was truncated and unopenable anyway. Verified
+    // 2026-12-07 on Dashboard S133. Video + screenshot + error-context.md still
+    // cover failures. PW_TRACE=1 turns it back on (expect the stall).
+    trace: process.env.PW_TRACE && !process.env.PW_LIGHT ? 'retain-on-failure' : 'off',
   },
 
   projects: [

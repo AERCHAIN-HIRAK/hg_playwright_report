@@ -102,9 +102,9 @@
         "deliveryTimeline": "2026-12-31"
     },
     "savedCxo": {
-        "code": "CXO-FNSE-26-1116",
-        "id": "7774",
-        "url": "https://nse-capp-v4-uat.aerchain.io/cxos/7774/overview"
+        "code": "CXO-FNSE-26-1187",
+        "id": "7850",
+        "url": "https://nse-capp-v4-uat.aerchain.io/cxos/7850/overview"
     },
     "intake": {
         "title": "HG Automation NSEF Intake",
@@ -126,9 +126,9 @@
         "notes": "Automation test notes"
     },
     "savedIntake": {
-        "code": "INT-FNSE-26-1105",
-        "id": "3001",
-        "url": "https://nse-capp-v4-uat.aerchain.io/intakes/3001/overview"
+        "code": "INT-FNSE-26-1177",
+        "id": "3070",
+        "url": "https://nse-capp-v4-uat.aerchain.io/intakes/3070/overview"
     },
     "sourcing": {
         "commercialBidDueDate": "2026-12-15",
@@ -140,9 +140,9 @@
         "forecloseReason": "Foreclosed by automation"
     },
     "savedSourcingEvent": {
-        "code": "RFX-26-807",
-        "id": "2187",
-        "url": "https://nse-capp-v4-uat.aerchain.io/quote-requests/2187/overview"
+        "code": "RFX-26-856",
+        "id": "2270",
+        "url": "https://nse-capp-v4-uat.aerchain.io/quote-requests/2270/overview"
     },
     "multiCurrencyRfx": {
         "currencies": [
@@ -171,7 +171,7 @@
         "deliveryNoteReference": "DNR-AUTO-001"
     },
     "invoice": {
-        "invoiceNumber": "INV-AUTO-30094",
+        "invoiceNumber": "INV-AUTO-32132",
         "documentPath": "fixtures/invoice_document.png",
         "ackUrl": "https://nse-api-uat.aerchain.io/invoice/ack",
         "ackTemplateId": 1233,
@@ -180,24 +180,24 @@
         "paymentTemplateId": 444
     },
     "savedRequisition": {
-        "code": "PR-NSEFN-26-485",
-        "id": "1573",
-        "url": "https://nse-capp-uat.aerchain.io/requisitions/1573"
+        "code": "PR-NSEFN-26-510",
+        "id": "1632",
+        "url": "https://nse-capp-uat.aerchain.io/requisitions/1632"
     },
     "savedPurchaseOrder": {
-        "code": "PO-NSEFN-26-604",
-        "id": "1461",
-        "url": "https://nse-capp-uat.aerchain.io/purchase-orders/1461"
+        "code": "PO-NSEFN-26-632",
+        "id": "1493",
+        "url": "https://nse-capp-uat.aerchain.io/purchase-orders/1493"
     },
     "savedGrn": {
-        "code": "INW-NSEFN-26-339",
-        "id": "837",
-        "url": "https://nse-capp-uat.aerchain.io/inwards/837"
+        "code": "INW-NSEFN-26-357",
+        "id": "858",
+        "url": "https://nse-capp-uat.aerchain.io/inwards/858"
     },
     "savedInvoice": {
-        "code": "Invoice-FNSE-26-1103",
-        "id": "1538",
-        "url": "https://nse-capp-uat.aerchain.io/invoices/1538"
+        "code": "Invoice-FNSE-26-1179",
+        "id": "1576",
+        "url": "https://nse-capp-uat.aerchain.io/invoices/1576"
     },
     "supplierPortal": {
         "authUrl": "https://nse-auth-uat.aerchain.io/sapp/login",

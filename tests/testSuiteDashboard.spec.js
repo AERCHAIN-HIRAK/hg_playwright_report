@@ -42,30 +42,21 @@ const PENDING_STATUSES = [
     'Submitted',
 ];
 
-// ── Known stale rows, exempted on QA's instruction (2026-09-02) ───────────────
+// ── The one Cancelled CXO allowed in My Pending Approval (QA, 2026-12-07) ─────
 //
-// QA: "ignore ... that one cancelled cxo 26-90 is displayed in my pending
-// approval ... because that one cancelled cxo will be present in the pending
-// approvals tab".
-//
-// CXO-FNSE-26-90 (id 5247) is genuinely Cancelled on /cxos/5247/overview yet
-// still sits in the CXO listing's My Pending Approval tab. It predates the fix
-// and was never backfilled, so it will not clear. Scenarios 92/138/139 are
-// about the RULE, not about this one legacy record, so it is excluded from the
-// assertions — but deliberately NARROWLY:
-//
-//  · only this exact code is forgiven; any OTHER terminal row still fails,
-//    which is the behaviour these scenarios actually exist to catch;
-//  · it is still logged on every run, so it never silently disappears from view;
-//  · the exemption is SELF-EXPIRING — if the row is ever cleaned up the tests
-//    keep passing and the log says the exemption is now unused, which is the
-//    cue to delete this list.
+// QA (2026-12-07): no Cancelled CXO other than CXO-FNSE-26-90 may be
+// present. S133/S134 are about the cancel rule, so the test judges only
+// Cancelled rows (Rejected rows belong to other scenarios). CXO-FNSE-26-90 is
+// the single allowed exception. It is still logged on every run, and if it ever
+// clears, the log says the exemption is unused and can be removed.
 const KNOWN_STALE_PENDING = ['CXO-FNSE-26-90'];
 
-/** Split terminal rows into the ones we forgive and the ones that must fail. */
+/** Split rows into the ones we forgive and the ones that must fail. */
 function partitionTerminalRows(rows) {
-    const exempt = rows.filter(r => KNOWN_STALE_PENDING.some(code => r.startsWith(code)));
-    const unexpected = rows.filter(r => !KNOWN_STALE_PENDING.some(code => r.startsWith(code)));
+    // Match the whole code, so CXO-FNSE-26-90 never forgives CXO-FNSE-26-900.
+    const isKnown = (r) => KNOWN_STALE_PENDING.some(code => r.startsWith(`${code} `));
+    const exempt = rows.filter(isKnown);
+    const unexpected = rows.filter(r => !isKnown(r));
     if (exempt.length) {
         console.log(`[DASH] tolerating ${exempt.length} known stale row(s): ${JSON.stringify(exempt)}`);
     } else {
@@ -142,28 +133,31 @@ test.describe("User's Dashboard", () => {
     // Approvals list", and the broader "at any workflow stage / for all
     // approvers" form of the same rule.
     //
-    // CXO-FNSE-26-90 (id 5247) is Cancelled on its overview page yet still sits
-    // in the CXO listing's My Pending Approval tab. QA (2026-09-02) confirmed
-    // that record is expected to stay and told us to ignore it, so it is
-    // exempted — see KNOWN_STALE_PENDING. Every other terminal row still fails,
-    // which is what keeps these scenarios meaningful.
+    // Only Cancelled CXOs are judged. CXO-FNSE-26-90 is the one Cancelled CXO
+    // QA allows here (see KNOWN_STALE_PENDING); any other Cancelled CXO fails.
     //
     // 139 is covered only for the CXO module and the logged-in approver;
     // proving "all approvers" needs a second approver account.
-    test('no Cancelled or Rejected CXO remains in My Pending Approval @Dashboard @S133 @S134', async ({ page }) => {
+    test('no Cancelled CXO other than CXO-FNSE-26-90 remains in My Pending Approval @Dashboard @S133 @S134', async ({ page }) => {
         const a = new NSEFoundationActions(page);
         await page.setViewportSize({ width: 1800, height: 900 });
         await a.openApp(data);
 
         await page.goto(`${data.loginUrl}/cxos`, { waitUntil: 'domcontentloaded', timeout: 120000 });
-        await page.waitForTimeout(4000);
+        // The tab switch is slow: right after the click the footer still shows the
+        // All tab's total (1198 vs 94 on 2026-12-07). Wait for it to change first.
+        const allFooter = await page.locator(`xpath=${L.dashboardPaginationInfo}`).first().innerText({ timeout: 120000 });
         await a.clickV4Tab('My Pending Approval');
+        await expect.poll(() => page.locator(`xpath=${L.dashboardPaginationInfo}`).first().innerText(),
+            { timeout: 120000, message: 'the My Pending Approval tab never applied' }).not.toBe(allFooter);
 
         const terminal = await a.findTerminalStatusRowsAcrossPages();
-        const { unexpected } = partitionTerminalRows(terminal);
+        const cancelled = terminal.filter(r => r.endsWith('(Cancelled)'));
+        console.log(`[DASH] Cancelled CXOs in My Pending Approval: ${JSON.stringify(cancelled)}`);
+        const { unexpected } = partitionTerminalRows(cancelled);
 
         expect(unexpected,
-            `these transactions are in a terminal state but still sit in My Pending Approval: ${JSON.stringify(unexpected)}`)
+            `these CXOs are Cancelled but still sit in My Pending Approval (only CXO-FNSE-26-90 is allowed): ${JSON.stringify(unexpected)}`)
             .toEqual([]);
     });
 });

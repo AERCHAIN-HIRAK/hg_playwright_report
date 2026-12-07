@@ -7290,6 +7290,15 @@ export class NSEFoundationActions {
         console.log(`[AUDIT] Date range set: ${fromYmd} → ${toYmd}`);
     }
 
+    /** Apply the chosen range. Changing the range leaves Export disabled until
+     *  Generate Report is clicked (QA, 2026-12-07) - the release run of
+     *  2026-12-04 failed waiting for Export because this step was missing. */
+    async clickAuditGenerateReport() {
+        await this.page.locator(`xpath=${L.auditGenerateReportBtn}`).first().click({ timeout: AUDIT_WAIT });
+        await this.page.waitForLoadState('networkidle', { timeout: AUDIT_WAIT }).catch(() => {});
+        console.log('[AUDIT] Clicked Generate Report');
+    }
+
     /** Click "Export Data to Excel", save the download and assert the workbook
      *  has a header row plus at least one data row. Returns the data row count. */
     async exportAuditLogsAndVerifyExcel(testInfo) {
@@ -11108,34 +11117,80 @@ export class NSEFoundationActions {
      * Walk every page of the CURRENT listing and return rows whose status is
      * terminal — a record that can no longer be approved has no business
      * sitting in a "My Pending Approval" queue.
+     *
+     * Each page is read only once it has really loaded: after Next, wait until
+     * the "Showing X – Y of Z entries" footer moves on and the rows carry codes.
+     * A fixed 3s wait used to read half-loaded pages on a slow UAT and skip them
+     * (seen 2026-12-07). At the end the rows read must add up to Z, so a skipped
+     * page fails loudly instead of passing on missing data.
      */
-    async findTerminalStatusRowsAcrossPages(maxPages = 12) {
+    async findTerminalStatusRowsAcrossPages() {
         const TERMINAL = ['Cancelled', 'Rejected', 'Amend Rejected', 'Budget Rejected', 'Completed', 'Processed'];
-        const found = [];
-
-        for (let i = 0; i < maxPages; i++) {
-            const rows = await this.page.evaluate(() => {
-                const norm = (t) => (t || '').replace(/\s+/g, ' ').trim();
-                const ths = [...document.querySelectorAll('th')].map(t => norm(t.textContent));
-                const si = ths.findIndex(h => h.startsWith('Status'));
-                return [...document.querySelectorAll('tbody tr')].map(r => {
-                    const td = r.querySelectorAll('td');
-                    return {
-                        code:   norm((td[0] || {}).textContent),
-                        status: si >= 0 ? norm((td[si] || {}).textContent) : '',
-                    };
-                });
+        const info = this.page.locator(`xpath=${L.dashboardPaginationInfo}`).first();
+        const footer = async () => ((await info.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+        const readRows = () => this.page.evaluate(() => {
+            const norm = (t) => (t || '').replace(/\s+/g, ' ').trim();
+            const ths = [...document.querySelectorAll('th')].map(t => norm(t.textContent));
+            const si = ths.findIndex(h => h.startsWith('Status'));
+            return [...document.querySelectorAll('tbody tr')].map(r => {
+                const td = r.querySelectorAll('td');
+                return {
+                    code:   norm((td[0] || {}).textContent),
+                    status: si >= 0 ? norm((td[si] || {}).textContent) : '',
+                };
             });
+        });
+        // A page is loaded when the table holds exactly the rows the footer
+        // promises ("Showing X – Y" → Y-X+1), every row has a code, and the first
+        // code is not the previous page's (the footer updates before the rows do).
+        const waitForRows = async (prevFirst = null) => {
+            const shown = await footer();
+            const r = shown.match(/Showing\s+([\d,]+)\s*[–-]\s*([\d,]+)/i);
+            const expected = r ? parseInt(r[2].replace(/,/g, ''), 10) - parseInt(r[1].replace(/,/g, ''), 10) + 1 : null;
+            await this.page.waitForFunction(({ expected, prevFirst }) => {
+                const rows = [...document.querySelectorAll('tbody tr')];
+                if (!rows.length) return false;
+                if (expected !== null && rows.length !== expected) return false;
+                const codes = rows.map(r => ((r.querySelector('td') || {}).textContent || '').replace(/\s+/g, ' ').trim());
+                if (codes.some(c => !c)) return false;
+                return prevFirst === null || codes[0] !== prevFirst;
+            }, { expected, prevFirst }, { timeout: 120000 });
+        };
+
+        await info.waitFor({ state: 'visible', timeout: 120000 });
+        await waitForRows();
+        const m = (await footer()).match(/of\s+([\d,]+)\s+entries/i);
+        const total = m ? parseInt(m[1].replace(/,/g, ''), 10) : null;
+
+        const found = [];
+        let read = 0;
+        for (let pageNo = 1; ; pageNo++) {
+            const rows = await readRows();
+            read += rows.length;
             for (const r of rows) {
                 if (TERMINAL.includes(r.status)) found.push(`${r.code} (${r.status})`);
+            }
+            const shown = await footer();
+            console.log(`[DASH] page ${pageNo}: ${rows.length} row(s) — "${shown}"`);
+            const t = shown.match(/of\s+([\d,]+)\s+entries/i);
+            if (t && total !== null && parseInt(t[1].replace(/,/g, ''), 10) !== total) {
+                throw new Error(`[DASH] the listing total changed from ${total} to ${t[1]} mid-walk — a tab or filter was still applying when reading began`);
             }
 
             const next = this.page.getByRole('button', { name: 'Next' }).first();
             if (await next.count() === 0) break;
             if (await next.isDisabled().catch(() => true)) break;
             await next.click();
-            await this.page.waitForTimeout(3000);
+            // Wait for the footer to move on to the next range, then for the rows.
+            await expect.poll(footer, { timeout: 120000, message: `page ${pageNo + 1} never loaded` })
+                .not.toBe(shown);
+            await waitForRows(rows[0] ? rows[0].code : null);
         }
+
+        if (total !== null && read !== total) {
+            throw new Error(`[DASH] read ${read} row(s) across the pages but the listing says ${total} entries — a page was skipped or not loaded`);
+        }
+        console.log(`[DASH] read all ${read} of ${total} entries`);
         return found;
     }
 

@@ -3,6 +3,8 @@ import { NSEFoundationActions } from '../pages/NSEFoundationActions';
 import data from '../pages/NSEFoundationData.json';
 import fs from 'fs';
 import path from 'path';
+import { snapshotFixtures, restoreFixtures } from '../pages/fixtureGuard';
+import { buildToGrnViaCapp } from '../pages/chainBuilders';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Invoice reference validation — CAPP only
@@ -24,11 +26,14 @@ import path from 'path';
 // edited" after looking for an Edit action and Draft/Parked invoices. The edit
 // surface is reached through the REVIEW action, which that probe never tried.
 //
-// Reuses a PO that already has open quantity rather than building a fresh chain:
-// the S68 run left PO-NSEFN-26-218 with 50 of 100 uninvoiced. The duplicate
-// number is taken from NSEFoundationData.json's invoice.invoiceNumber — the
-// number the previous run actually used, so it is a guaranteed collision rather
-// than a hardcoded guess.
+// Builds its OWN fresh PO (CXO → … → PO → GRN) every run. It used to pin
+// PO-NSEFN-26-410, but an invoice inherits the PO start date into a locked
+// "Effective from date (PO start date)" field that may not be older than 45 days.
+// The pinned PO (start 06/10/2026) crossed that line on 2026-11-20, and the
+// 2026-12-04 release run was refused for the DATE before the duplicate check
+// ever ran. Any fixed PO expires the same way, so the PO must be new.
+// The duplicate number is read off an ACTIVE invoice of the same supplier, so
+// it is a guaranteed collision rather than a hardcoded guess.
 //
 // Nothing is created: the submit is expected to be REFUSED. If it is ever
 // accepted the test fails loudly, because that is the defect this looks for.
@@ -36,29 +41,44 @@ import path from 'path';
 
 test.describe('Invoice — reference validation (CAPP)', () => {
 
+    // The chain rewrites savedCxo/savedPurchaseOrder/... in NSEFoundationData.json;
+    // put them back so later suites still see their own records.
+    let dataSnapshot = null;
+    test.beforeAll(() => { dataSnapshot = snapshotFixtures(); });
+    test.afterAll(() => { restoreFixtures(dataSnapshot, { tag: 'S126' }); });
+
     test('a duplicate Invoice reference is refused at creation @Invoice @Validation @S126', async ({ page }) => {
-        test.setTimeout(600000);
+        test.setTimeout(60 * 60 * 1000); // 60 min — builds a full chain to a GRN first
 
         const a = new NSEFoundationActions(page);
+        await page.setViewportSize({ width: 1800, height: 900 });
         await a.openApp(data);
 
-        // A PINNED PO, not the last-saved one: later suites fully invoice the saved
-        // PO (full run 2026-10-06 left PO-NSEFN-26-431 with no Create button). This
-        // scenario's submit is always REFUSED, so it never consumes the PO's open
-        // qty and one suitable PO stays reusable. PO-NSEFN-26-410 has a GRN and 50
-        // open (verified 2026-10-06). Override with S126_PO_CODE / S126_PO_ID.
-        const poCode = process.env.S126_PO_CODE || 'PO-NSEFN-26-410';
-        const poId   = process.env.S126_PO_ID   || '1253';
-        const pinnedPo = { code: poCode, url: `https://nse-capp-uat.aerchain.io/purchase-orders/${poId}` };
         // Read the collision off the SAVED INVOICE itself, not the data file's
         // generated counter — see readSavedInvoiceNumber for why that counter lies.
         // ...and from an ACTIVE invoice of the same supplier: a cancelled invoice's
         // reference is free to reuse, so it is no duplicate (see the helper).
+        // Read BEFORE the chain: it is cheap, and fails fast if none exists.
         const duplicate = await a.readActiveInvoiceReference(data, data.sourcing.supplierSearch);
-        console.log(`[S126] using PO ${poCode}, deliberately re-using invoice number "${duplicate}"`);
+
+        // A fresh PO, received in full and with nothing invoiced. The submit below
+        // is always REFUSED, so the PO is never consumed. S126_PO_CODE / S126_PO_ID
+        // skip the build and reuse a known PO for a quick rerun — it must be under
+        // 45 days old, have an Inwarded GRN and uninvoiced qty.
+        let po = null;
+        if (process.env.S126_PO_CODE && process.env.S126_PO_ID) {
+            po = { code: process.env.S126_PO_CODE,
+                   url: `https://nse-capp-uat.aerchain.io/purchase-orders/${process.env.S126_PO_ID}` };
+        } else {
+            // readActiveInvoiceReference leaves us on a v3 invoice page; the chain
+            // starts with the v4 CXO tab, which only exists on the app home.
+            await a.openApp(data);
+            await buildToGrnViaCapp(a, data);
+        }
+        console.log(`[S126] using PO ${po?.code ?? '(freshly built)'}, deliberately re-using invoice number "${duplicate}"`);
 
         // Create a second invoice against that PO, from CAPP.
-        await a.openSavedPurchaseOrder(data, pinnedPo);
+        await a.openSavedPurchaseOrder(data, po);
         await a.clickPoCreateInvoice();
         await a.submitSelectPoItemsForInvoice();
         await a.confirmInvoiceCreation();
@@ -74,10 +94,10 @@ test.describe('Invoice — reference validation (CAPP)', () => {
         // BEFORE this call, because fillInvoiceDetails bumps the stored number.
         await a.fillInvoiceNumberExactly(duplicate);
         await a.setInvoiceGeneralDetailsNo();
-        // The PO has 50 of 100 left; a 2nd invoice defaults to the FULL qty and is
-        // then refused silently, which would be indistinguishable from the
-        // duplicate-reference refusal this test is trying to observe.
-        await a.setInvoiceQty('50');
+        // Match the GRN exactly as a normal invoice does, so the ONLY thing wrong
+        // with this invoice is the duplicate reference — any other refusal would
+        // be indistinguishable from the one this test is trying to observe.
+        await a.matchGrnInItemMatching();
 
         const result = await a.submitInvoiceExpectingDuplicateRejection();
 

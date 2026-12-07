@@ -25,8 +25,8 @@ import data from '../pages/V3ListingData.json';
 // Accounted invoice per run. Two consequences to keep in mind:
 //   • the tenant needs a fresh Accounted invoice before each run, else the test
 //     skips (no Accounted row) rather than fails;
-//   • the invoice it picks is whichever Accounted one sorts first — it is not a
-//     dedicated throwaway.
+//   • it picks the first Accounted invoice whose Paid Amount is 0 (a paid one
+//     offers no Cancel); if every Accounted row on page 1 is paid, it skips.
 // If that becomes a problem, the sustainable alternative is the shape used by
 // scenario 66 in testSuiteInvoiceCancelGrn: build the chain, drive the fresh
 // invoice to Accounted, then cancel the invoice this test itself created. That
@@ -38,9 +38,31 @@ import data from '../pages/V3ListingData.json';
 // is racy.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Open an invoice detail page and wait for its action bar.
+async function openInvoice(page, id) {
+    await page.goto(`${data.baseUrl}/invoices/${id}`, { waitUntil: 'domcontentloaded', timeout: 120000 });
+    await page.locator('xpath=//button[normalize-space()="More"]').first()
+        .waitFor({ state: 'visible', timeout: 120000 });
+    await page.waitForTimeout(3000);
+}
+
+// Paid Amount off the invoice header (₹ 1,00,000.00 → 100000). The figures
+// strip paints after the action bar, so poll until it holds a number.
+async function readPaidAmount(a) {
+    const deadline = Date.now() + 120000;
+    for (;;) {
+        const v = (await a.readInvoiceFigures(['Paid Amount']))['Paid Amount'].value;
+        if (!Number.isNaN(v)) return v;
+        if (Date.now() > deadline) throw new Error('[S81] the invoice never showed a Paid Amount figure');
+        await a.page.waitForTimeout(3000);
+    }
+}
+
 test.describe('Invoice — cancel an Accounted invoice', () => {
 
-    test.describe.configure({ timeout: 300000 });
+    // 20 min: the test may open every Accounted row on the page (up to 2 min
+    // each on a slow network) before it finds an unpaid one.
+    test.describe.configure({ timeout: 20 * 60 * 1000 });
 
     test('an Accounted invoice can be cancelled and its status becomes Cancelled @Invoice @Cancel @S81', async ({ page }) => {
         const a = new NSEFoundationActions(page);
@@ -61,16 +83,31 @@ test.describe('Invoice — cancel an Accounted invoice', () => {
             expect(s, `the Accounted filter leaked a "${s}" invoice`).toMatch(/Accounted/i);
         }
 
-        const href = await page.locator('tbody tr').first().locator('a').first().getAttribute('href');
-        const id = (href || '').match(/\/invoices\/(\d+)/)?.[1];
-        expect(id, 'could not resolve an invoice id from the listing row').toBeTruthy();
-        const code = codes[0];
-        console.log(`[S81] cancelling ${code} (/invoices/${id})`);
+        // ── Pick an Accounted invoice that is NOT paid at all ──────────────────
+        // A paid (even partly paid) invoice offers no Cancel, so taking row 1
+        // failed whenever an earlier chain suite had just paid the newest one
+        // (Invoice-FNSE-26-1141, Paid ₹1,00,000 of ₹1,00,000, 2026-12-04). Open
+        // each Accounted row in listing order and keep the first whose Paid
+        // Amount is 0.
+        const rows = await page.locator('tbody tr').evaluateAll(trs => trs.map(tr => {
+            const href = tr.querySelector('a[href*="/invoices/"]')?.getAttribute('href') || '';
+            return { id: href.match(/\/invoices\/(\d+)/)?.[1] };
+        }));
+        // Unfiltered so the index lines up with the row list.
+        const rowCodes = await listing.getColumnValues('Code');
+        const candidates = rows.map((r, i) => ({ ...r, code: rowCodes[i] })).filter(r => r.id && r.code);
+        expect(candidates.length, 'could not resolve any invoice id from the listing rows').toBeGreaterThan(0);
 
-        await page.goto(`${data.baseUrl}/invoices/${id}`, { waitUntil: 'domcontentloaded', timeout: 120000 });
-        await page.locator('xpath=//button[normalize-space()="More"]').first()
-            .waitFor({ state: 'visible', timeout: 120000 });
-        await page.waitForTimeout(3000);
+        let picked = null;
+        for (const c of candidates) {
+            await openInvoice(page, c.id);
+            const paid = await readPaidAmount(a);
+            console.log(`[S81] ${c.code} (/invoices/${c.id}) Paid Amount = ${paid}`);
+            if (paid === 0) { picked = c; break; }
+        }
+        test.skip(!picked, `every Accounted invoice on the listing page is already (partly) paid: ${candidates.map(c => c.code).join(', ')}`);
+        const { id, code } = picked;
+        console.log(`[S81] cancelling ${code} (/invoices/${id}) — unpaid`);
 
         // Confirm the state under test actually rendered — otherwise "Cancel is
         // offered" could be read off some other invoice.
