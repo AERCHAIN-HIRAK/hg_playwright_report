@@ -22,3 +22,6 @@ run-archive/
 
 # QA bot run evidence (reports are kept, screenshots are not)
 qa-bot/runs/**/*.png
+
+# macOS Finder metadata
+.DS_Store
