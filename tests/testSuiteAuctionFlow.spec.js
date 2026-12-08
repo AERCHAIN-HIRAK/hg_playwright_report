@@ -53,6 +53,9 @@ const S = {
 };
 const RATES = { S1: [500, 700, 800], S2: [1000, 600, 1400] };
 const LINES = 3;
+// Auction attachment: the generic screenshot fixture. data.invoice.documentPath
+// is reserved for invoice uploads (a real invoice PDF since 2026-12-07).
+const AUCTION_ATTACHMENT = 'fixtures/invoice_document.png';
 // 20 min, not 10: Stage 4 needs ~15 min of checks BEFORE the last-5-minute
 // window, otherwise an early rank-1 change would spend an extension early.
 const RUNTIME_MIN = Number(process.env.AUC_RUNTIME_MIN || 20);
@@ -240,7 +243,7 @@ test.describe.serial('Auction Flow A — RFX → Auction → live → Update to 
 
             const notes = `AUTO-NOTES ${Date.now()}`;
             await x.fillAuctionNotes(notes);
-            await x.uploadAuctionAttachment(path.resolve(data.invoice.documentPath));
+            await x.uploadAuctionAttachment(path.resolve(AUCTION_ATTACHMENT));
             await x.addAuctionSupplier(S.S5);
             await page.screenshot({ path: 'test-results/auction-a2-before-submit.png', fullPage: true });
 
@@ -249,14 +252,14 @@ test.describe.serial('Auction Flow A — RFX → Auction → live → Update to 
             // AUC-121: the file name showed in the edit form but the upload had not finished when
             // Submit went, so the auction saved with "No Attachments" — and after release it can
             // no longer be edited. Verify now, while the auction is still editable, and re-upload.
-            const attName = path.basename(data.invoice.documentPath);
+            const attName = path.basename(AUCTION_ATTACHMENT);
             for (let i = 0; i < 2; i++) {
                 await x.openAuction(st.auctionUrl);
                 await x.expandAuctionSection('Notes & Attachments');
                 if ((await page.locator('body').innerText()).includes(attName)) break;
                 console.log(`[AUC-A] attachment missing after submit — re-uploading (try ${i + 1})`);
                 await x.clickAuctionEdit();
-                await x.uploadAuctionAttachment(path.resolve(data.invoice.documentPath));
+                await x.uploadAuctionAttachment(path.resolve(AUCTION_ATTACHMENT));
                 await page.waitForTimeout(8000);
                 await x.submitAuctionEdit();
             }
@@ -265,7 +268,7 @@ test.describe.serial('Auction Flow A — RFX → Auction → live → Update to 
             expect(await page.locator('body').innerText(), 'the attachment did not save on the auction')
                 .toContain(attName);
             writeState({ edited: true, bidStart: start.toISOString(), notes, desc,
-                attachment: path.basename(data.invoice.documentPath) });
+                attachment: path.basename(AUCTION_ATTACHMENT) });
         }
 
         await x.openAuction(st.auctionUrl);

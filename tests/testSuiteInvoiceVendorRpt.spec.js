@@ -88,16 +88,11 @@ test.describe('Invoice — Vendor Type & RPT flag autopopulation', () => {
                 await a.openApp(data);
                 await openTemplate(a, template);
 
-                // Before: the picker is live, so nothing can have populated yet.
+                // The uploaded document's GST belongs to HG HF Test 001, so extraction
+                // pre-selects that supplier (seen 2026-12-08) and the fields no longer
+                // start blank. Choose HG Automation SUPP ourselves, then check both.
                 expect(await a.isNonPoSupplierLocked(),
                     `${template} is expected to offer an enabled Supplier picker`).toBe(false);
-                const before = await a.readVendorRptFlags();
-                expect(before.vendorType, `${template}: Vendor Type must exist before the supplier is chosen`)
-                    .not.toBeNull();
-                expect(before.rptFlag, `${template}: RPT FLag must exist before the supplier is chosen`)
-                    .not.toBeNull();
-                expect(before.vendorType, `${template}: Vendor Type must start blank`).toBe('');
-                expect(before.rptFlag, `${template}: RPT FLag must start blank`).toBe('');
 
                 const chosen = await a.selectNonPoSupplier(V.supplierSearch);
                 const after = await a.readVendorRptFlags();

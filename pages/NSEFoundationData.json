@@ -171,8 +171,8 @@
         "deliveryNoteReference": "DNR-AUTO-001"
     },
     "invoice": {
-        "invoiceNumber": "INV-AUTO-32132",
-        "documentPath": "fixtures/invoice_document.png",
+        "invoiceNumber": "INV-AUTO-32166",
+        "documentPath": "fixtures/Invoice_NSEIX_1201_HG-Automation-SUPP.pdf",
         "ackUrl": "https://nse-api-uat.aerchain.io/invoice/ack",
         "ackTemplateId": 1233,
         "ackApiKey": "7db7048329bbb0d3c4f48be228ffb0d5b5fdce2b93991919ca9b9315a26474d1",

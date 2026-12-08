@@ -9015,19 +9015,28 @@ export class NSEFoundationActions {
             throw new Error(`[VENDORRPT] the Supplier picker is disabled on this template — `
                 + 'it is driven by the PO, so do not try to choose one');
         }
+        // Invoice extraction may already have picked a supplier (seen 2026-12-08:
+        // "HG HF Test 001"). Clear it first, then pick the option that MATCHES
+        // `name` — the first option can still be the pre-selected supplier.
+        const before = (await inp.inputValue().catch(() => '')).trim();
+        if (before) console.log(`[VENDORRPT] supplier pre-filled by extraction: "${before}"`);
         await inp.click();
+        await this.page.keyboard.press('ControlOrMeta+a');
+        await this.page.keyboard.press('Backspace');
         await this.page.waitForTimeout(1000);
-        await inp.fill(name);
-        await this.page.waitForTimeout(3500);
-        const opts = this.page.locator(L.muiAcOption);
-        if (!await opts.count().then(n => n > 0).catch(() => false)) {
-            throw new Error(`[VENDORRPT] no supplier option matched "${name}"`);
-        }
-        const chosen = (await opts.first().innerText().catch(() => name)).replace(/\n/g, ' | ').trim();
-        await opts.first().click();
+        await inp.pressSequentially(name, { delay: 50 });
+        const opt = this.page.locator(L.muiAcOption, { hasText: name }).first();
+        await opt.waitFor({ state: 'visible', timeout: 120000 })
+            .catch(() => { throw new Error(`[VENDORRPT] no supplier option matched "${name}"`); });
+        const chosen = (await opt.innerText().catch(() => name)).replace(/\n/g, ' | ').trim();
+        await opt.click();
         await this.page.waitForTimeout(8000); // the choice triggers the autopopulate fetch
-        console.log(`[VENDORRPT] supplier -> "${chosen}"`);
-        return chosen;
+        const now = (await inp.inputValue().catch(() => '')).trim();
+        if (!now.includes(name)) {
+            throw new Error(`[VENDORRPT] Supplier field reads "${now}" after choosing "${chosen}"`);
+        }
+        console.log(`[VENDORRPT] supplier -> "${now}"`);
+        return now;
     }
 
     /** True when the Supplier picker is present but disabled (the PO-driven case). */
@@ -9815,8 +9824,10 @@ export class NSEFoundationActions {
         await expect(helpers.first()).toBeVisible({ timeout: 120000 });
         const texts = (await helpers.allInnerTexts()).map(t => t.trim()).filter(Boolean);
         console.log(`[NONPO] mandatory errors: ${JSON.stringify(texts.slice(0, 12))}`);
-        for (const field of ['Company', 'Supplier', 'Subject', 'Invoice Number',
-                             'Invoice Date', 'Delivery Address', 'Billing Address', 'Currency']) {
+        // Invoice extraction fills Supplier (from the document's GST — HG HF Test 001),
+        // Subject, Invoice Number, Invoice Date and Currency on upload (2026-12-08),
+        // so only the fields it cannot fill still raise "is Mandatory".
+        for (const field of ['Company', 'Delivery Address', 'Billing Address']) {
             expect(texts.join(' | ')).toContain(`${field} is Mandatory`);
         }
         return texts;

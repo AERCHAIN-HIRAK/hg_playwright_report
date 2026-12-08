@@ -678,7 +678,7 @@ export const NSEFoundation_Locators = {
 
     // Mandatory-field validation, as worded by the app: "<Field> is Mandatory"
     // helper texts plus an "Atleast one row is required" toast for the grid.
-    nonPoMandatoryHelperText: `//*[contains(normalize-space(.),"is Mandatory")]`,
+    nonPoMandatoryHelperText: `//*[contains(text(),"is Mandatory")]`,
     nonPoNoRowsToast:         `//*[contains(normalize-space(.),"Atleast one row is required")]`,
 
     // ── Advances (v3, /advances) — create, review, payment (captured 2026-11-19) ──
