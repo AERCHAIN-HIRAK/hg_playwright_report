@@ -2906,6 +2906,30 @@ export class NSEFoundationActions {
         console.log('[Amend] Amend submitted');
     }
 
+    /** The Intake code shown in the view-page header, with any amend suffix
+     *  ("INT-FNSE-26-1175" or "INT-FNSE-26-1175/1"). */
+    async readIntakeViewCode() {
+        let code = null;
+        for (let i = 0; i < 24 && !code; i++) {
+            const text = await this.page.locator('body').innerText().catch(() => '');
+            code = (text.match(/\bINT-[A-Z0-9-]*\d+(?:\/\d+)?/) || [])[0] || null;
+            if (!code) await this.page.waitForTimeout(5000);
+        }
+        if (!code) throw new Error('[Amend] no Intake code found on the view page');
+        return code;
+    }
+
+    /** After the n-th amend: the header reads "<baseCode>/n" and the Code field
+     *  "INTK-<baseCode>/n" (seen live 2026-12-08 on INT-FNSE-26-1175/1). */
+    async assertIntakeAmendSuffix(baseCode, n) {
+        const expected = `${baseCode}/${n}`;
+        const header = this.page.getByText(expected, { exact: true }).first();
+        await expect(header, `Intake code after amend #${n}`).toBeVisible({ timeout: 120000 });
+        await expect(this.page.getByText(`INTK-${expected}`, { exact: true }).first(),
+            `Code field after amend #${n}`).toBeVisible({ timeout: 120000 });
+        console.log(`[Amend] amend #${n} → Intake code ${expected}`);
+    }
+
     /** With the Workflow Steps panel open: assert at least one workflow run is
      *  shown as Completed (the amend workflow after it has been approved). */
     async assertWorkflowCompleted() {
@@ -7019,8 +7043,10 @@ export class NSEFoundationActions {
      * both non-zero), then return the figures. The inbound payment is applied
      * asynchronously, so the first view after the POST can still show zeros.
      */
-    async waitForInvoicePaymentFigures(timeoutMs = 180000) {
-        const labels = ['Invoice Amount', 'TDS Deducted', 'Paid Amount'];
+    async waitForInvoicePaymentFigures(timeoutMs = 180000, {
+        labels = ['Invoice Amount', 'TDS Deducted', 'Paid Amount'],
+        ready = f => f['TDS Deducted'].value > 0 && f['Paid Amount'].value > 0,
+    } = {}) {
         const deadline = Date.now() + timeoutMs;
         let figs;
         for (let i = 1; ; i++) {
@@ -7029,7 +7055,7 @@ export class NSEFoundationActions {
                 .waitFor({ state: 'visible', timeout: 30000 }).catch(() => {});
             await this.page.waitForTimeout(3000);
             figs = await this.readInvoiceFigures(labels);
-            if (figs['TDS Deducted'].value > 0 && figs['Paid Amount'].value > 0) return figs;
+            if (ready(figs)) return figs;
             if (Date.now() > deadline) break;
             console.log(`[INV] payment not reflected yet — reloading (${i})...`);
             await this.page.waitForTimeout(10000);

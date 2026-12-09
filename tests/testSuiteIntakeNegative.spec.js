@@ -371,8 +371,8 @@ test.describe('Intake Negative', () => {
     // pre-filled form; we change the line-item qty and the title, submit, then
     // complete the amend approval workflow and confirm it shows Completed.
 
-    test('Amend a Released intake → change qty + title → submit → complete workflow → Workflow Stages Completed @IntakeNegative @Amend', async ({ page }) => {
-        test.setTimeout(900000); // 15 min — create + approve to Released + amend + amend approval
+    test('Amend a Released intake → change qty + title → submit → complete workflow → Workflow Stages Completed, code gets /1 then /2 @IntakeNegative @Amend', async ({ page }) => {
+        test.setTimeout(1500000); // 25 min — create + approve to Released + two amends, each approved
 
         const a = await loginAndOpenIntakeCreate(page);
 
@@ -381,6 +381,7 @@ test.describe('Intake Negative', () => {
         await a.approveIntakeUntilReleased(data, 'Approved by automation');
         await a.assertIntakeStatusReleased();
         await a.takeScreenshot('intake_amend_source_released');
+        const baseCode = await a.readIntakeViewCode();
 
         // Amend → change qty + append title → submit → amend workflow triggered.
         await a.amendIntake(data, '150');
@@ -388,6 +389,9 @@ test.describe('Intake Negative', () => {
 
         // Complete the amend approval workflow.
         await a.approveIntakeUntilReleased(data, 'Approved by automation');
+
+        // The code now carries the amend count: <code>/1.
+        await a.assertIntakeAmendSuffix(baseCode, 1);
 
         // Workflow Stages shows the amend workflow as Completed.
         await a.openWorkflowStages();
@@ -400,6 +404,12 @@ test.describe('Intake Negative', () => {
         await a.assertAuditLogShowsAmendChanges(data, '100', '150');
         await a.takeScreenshot('intake_amend_audit_logs');
         await a.closeIntakeAuditLogs();
+
+        // Second amend → approve → the code reads <code>/2.
+        await a.amendIntake(data, '200');
+        await a.approveIntakeUntilReleased(data, 'Approved by automation');
+        await a.assertIntakeAmendSuffix(baseCode, 2);
+        await a.takeScreenshot('intake_amend_second');
     });
 
     // ── More dropdown: Reassign Purchaser (Released intake) ───────────────────

@@ -101,12 +101,14 @@ test.describe.serial('Summary carry-forward CXO → Intake → RFX', () => {
         await a.assertOverviewSummary(SUMMARY.intake);
         await a.approveIntakeUntilReleased(d, 'Approved by automation');
         await a.assertIntakeStatusReleased();
+        const baseCode = await a.readIntakeViewCode();
 
         // Amend (form pre-filled) → amend submit → approve
         await a.amendIntake(d, '150', { onFormOpen: () => a.assertFormSummary(SUMMARY.intake) });
         await a.assertOverviewSummary(SUMMARY.intake);
         await a.approveIntakeUntilReleased(d, 'Approved by automation');
         await a.assertIntakeStatusReleased();
+        await a.assertIntakeAmendSuffix(baseCode, 1);
         await a.assertOverviewSummary(SUMMARY.intake);
         await a.saveIntakeCode();
     });

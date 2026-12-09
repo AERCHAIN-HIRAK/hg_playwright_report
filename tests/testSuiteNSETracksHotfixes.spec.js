@@ -264,8 +264,9 @@ test.describe('NSE Tracks & Hotfixes › Advance against non-PO CXO', () => {
 
 // ── Tracks: PO advance → PO invoice auto-mapping ─────────────────────────────
 // PO (100 × 2000 = 200000) → two advances of 100000 from the PO page (line price
-// 2000 → 1000), each Reviewed and Paid → GRN. The PO invoice with the advance
-// auto-mapped is ON HOLD: the auto-mapping is broken and raised for a fix.
+// 2000 → 1000), each Reviewed and Paid → GRN → PO invoice. The advance is
+// auto-mapped onto the invoice (no manual selection; fixed 2026-12-08), so once
+// Accounted the invoice shows Paid Amount = 200000 (both advances).
 test.describe('NSE Tracks & Hotfixes › PO advance auto-mapping', () => {
 
     const ADVANCE = 100000, LINE_PRICE = 1000;
@@ -276,8 +277,8 @@ test.describe('NSE Tracks & Hotfixes › PO advance auto-mapping', () => {
     test.beforeAll(() => { dataSnapshot = snapshotFixtures(); });
     test.afterAll(() => { restoreFixtures(dataSnapshot, { tag: 'TracksPoAdvance' }); });
 
-    test('Two paid PO advances consume the PO, then GRN @Tracks @Advance @PO', async ({ page }) => {
-        test.setTimeout(3600000); // 60 min — full chain, two advances, GRN
+    test('Two paid PO advances consume the PO, then GRN and an invoice with the advance auto-mapped @Tracks @Advance @PO', async ({ page }) => {
+        test.setTimeout(5400000); // 90 min — full chain, two advances, GRN, invoice to Accounted
         const a = await loginAndOpenApp(page);
 
         // ── CXO → PO, approved ──────────────────────────────────────────────
@@ -318,7 +319,19 @@ test.describe('NSE Tracks & Hotfixes › PO advance auto-mapping', () => {
         await a.approveGrnUntilInwarded('Approved by automation');
         await a.assertGrnInwarded();
 
-        // ON HOLD — PO invoice with the advances auto-mapped (bug raised).
+        // ── PO invoice: the paid advances are auto-mapped, nothing is selected ─
+        // PO → Create → Invoice → match GRN → submit → approve → Pending Sync.
+        await buildInvoiceToPendingSync(a, data);
+        await a.acknowledgeInvoice(data);
+        await a.openSavedInvoice(data);
+        await a.assertInvoiceAccounted();
+
+        const figs = await a.waitForInvoicePaymentFigures(180000, {
+            labels: ['Invoice Amount', 'Paid Amount'],
+            ready: f => f['Paid Amount'].value > 0,
+        });
+        console.log(`[PO-ADV] invoice ${a.getSavedInvoiceCode()}: Paid Amount ${figs['Paid Amount'].text}`);
+        expect(figs['Paid Amount'].value, 'Paid Amount from the two auto-mapped advances').toBe(2 * ADVANCE);
     });
 });
 
