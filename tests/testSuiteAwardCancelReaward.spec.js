@@ -5,6 +5,7 @@ import data from '../pages/NSEFoundationData.json';
 import { snapshotFixtures, restoreFixtures } from '../pages/fixtureGuard';
 import fs from 'fs';
 import path from 'path';
+import { fixturePath } from '../pages/fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Award → reject → cancel → re-award — sheet scenario 7
@@ -81,7 +82,7 @@ test.describe('RFX Award — reject, cancel, then award again', () => {
 
         let awardUrl;
         if (REAWARD_ONLY) {
-            const fixture = path.resolve('pages/NSEFoundationData.json');
+            const fixture = fixturePath();
             const cfg = JSON.parse(fs.readFileSync(fixture, 'utf-8'));
             cfg.savedSourcingEvent = {
                 code: process.env.S7_RFX_CODE,
@@ -100,7 +101,7 @@ test.describe('RFX Award — reject, cancel, then award again', () => {
         } else if (RESUME_AWARD) {
             // Point the fixture at the existing RFX so the Awards-tab reader and
             // the listing lookup both resolve to it.
-            const fixture = path.resolve('pages/NSEFoundationData.json');
+            const fixture = fixturePath();
             const cfg = JSON.parse(fs.readFileSync(fixture, 'utf-8'));
             cfg.savedSourcingEvent = RESUME_AWARD.rfx;
             fs.writeFileSync(fixture, JSON.stringify(cfg, null, 4), 'utf-8');

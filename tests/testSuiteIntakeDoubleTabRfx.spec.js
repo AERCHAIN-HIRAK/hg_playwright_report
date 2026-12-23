@@ -52,10 +52,9 @@ test.describe('Intake → RFX — same intake converted from two tabs', () => {
         await page.setViewportSize({ width: 1800, height: 950 });
         await a.openApp(data);
 
-        // Stored CXO, as for scenario 17 — this flow does not draw it down.
-        const cxoCode = a.getSavedCxoCode();
-        expect(cxoCode, 'no stored CXO in NSEFoundationData.json').toBeTruthy();
-        console.log(`[S18] reusing stored CXO ${cxoCode}`);
+        // Own CXO every run — a CXO already used by an intake is never reused
+        // (QA, 2026-12-15; replaces the old "reuse the stored CXO" shortcut).
+        const cxoCode = await a.createFreshReleasedCxo(data, 'S18');
 
         // ── One intake, one line, Released ──────────────────────────────────
         await a.clickIntakeTab();

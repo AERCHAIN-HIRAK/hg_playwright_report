@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { fixturePath } from './fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Snapshot / restore for NSEFoundationData.json.
@@ -18,7 +19,8 @@ import path from 'path';
 // increases belongs in COUNTER_PATHS.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const DATA_PATH = path.resolve('pages/NSEFoundationData.json');
+// Per-worker file under a parallel run (see fixturePath.js).
+const DATA_PATH = () => fixturePath();
 
 // Dotted paths whose value must never regress.
 const COUNTER_PATHS = ['invoice.invoiceNumber'];
@@ -40,13 +42,13 @@ const trailingNum = (v) => {
 };
 
 export function snapshotFixtures() {
-    return fs.readFileSync(DATA_PATH, 'utf-8');
+    return fs.readFileSync(DATA_PATH(), 'utf-8');
 }
 
 export function restoreFixtures(snapshot, { tag = 'FIXTURE' } = {}) {
     if (!snapshot) return;
     const before = JSON.parse(snapshot);
-    const after = JSON.parse(fs.readFileSync(DATA_PATH, 'utf-8'));
+    const after = JSON.parse(fs.readFileSync(DATA_PATH(), 'utf-8'));
 
     const carried = [];
     for (const p of COUNTER_PATHS) {
@@ -57,7 +59,7 @@ export function restoreFixtures(snapshot, { tag = 'FIXTURE' } = {}) {
             carried.push(`${p}: ${b} → ${a}`);
         }
     }
-    fs.writeFileSync(DATA_PATH, JSON.stringify(before, null, 4) + '\n', 'utf-8');
+    fs.writeFileSync(DATA_PATH(), JSON.stringify(before, null, 4) + '\n', 'utf-8');
     console.log(`[${tag}] fixtures restored`
         + (carried.length ? `; counters carried forward (${carried.join(', ')})` : ''));
 }

@@ -5,43 +5,32 @@ import data from '../pages/NSEFoundationData.json';
 import { snapshotFixtures, restoreFixtures } from '../pages/fixtureGuard';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Partial RFX conversion, then reuse of the remaining CXO amount — scenario 6
+// Partial RFX conversion, then the intake is closed — scenario 6
 //
-//   "Verify that after partially processing an Intake through multiple partial
-//    RFXs and marking the Intake as Processed, the remaining CXO amount is
-//    correctly reusable."
+//   Sheet wording: "after partially processing an Intake … and marking the Intake
+//   as Processed, the remaining CXO amount is correctly reusable."
 //
-// QA's steps (2026-09-09):
-//   one CXO → intake 100 qty → create RFX for 50 qty, LOWERING it from 100 →
-//   flow through to PR edit-submit → mark the intake as Processed → a NEW intake
-//   on the same CXO for 50 qty → convert to RFX → flow through to PR submit.
+// QA RULING 2026-12-18 (overrides the sheet): marking an intake Processed counts
+// its UNCONVERTED amount as CONSUMED. So on a ₹2,00,000 CXO with intake 1 = 100,
+// only 50 sent to RFX → PR, and intake 1 then marked Processed, the CXO has
+// nothing left: a new intake for the other 50 is refused with the toast
+// "CXO <code> amount is consumed". Verified on CXO-FNSE-26-1528 and -1533.
 //
-// WHAT THE SECOND CHAIN ACTUALLY PROVES
-// -------------------------------------
-// Budget is consumed when the PR is SUBMITTED — not at intake release and not
-// at the award (measured live 2026-09-09; see testSuiteCxoRevertPartialBudget
-// for the before/after readings). So:
+// The test therefore checks:
+//   1. after a 50-of-100 conversion the intake reads "Partially Processed"
+//      (not "Processed"), and
+//   2. after Mark Processed, a second intake for the remaining 50 is refused.
 //
-//   PR 1's submit consumes  50 × 2,000 = 100,000  of the CXO's 200,000
-//   marking intake 1 Processed abandons its other 50 WITHOUT consuming it
-//   award 2 must therefore still find 100,000 available
-//
-// If closing out a partially converted intake wrongly consumed or locked the
-// abandoned half, the SECOND PR submit is where it would surface — as a budget
-// error. That is why the test asserts a clean submit on both chains rather than
-// only on the first.
-//
-// Both intakes hang off ONE CXO: chain 2 passes skipCxo, so buildRfxToForeclose
-// links the new intake to the savedCxo chain 1 created.
+// Until 2026-12-18 step 2 expected the second intake to go through to a PR.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const INTAKE1_QTY = 100;   // the intake carries the CXO's full quantity
 const RFX1_QTY = 50;       // …but only half of it is converted to the RFX
-const INTAKE2_QTY = 50;    // the remaining half, as a second intake
+const INTAKE2_QTY = 50;    // the unconverted half, asked for again — refused
 
 let dataSnapshot = null;
 
-test.describe('Intake — partial RFX conversion leaves the rest of the CXO reusable', () => {
+test.describe('Intake — partial RFX conversion, then the intake is closed', () => {
 
     test.beforeAll(() => { dataSnapshot = snapshotFixtures(); });
 
@@ -50,9 +39,9 @@ test.describe('Intake — partial RFX conversion leaves the rest of the CXO reus
     test.afterAll(() => { restoreFixtures(dataSnapshot, { tag: 'S6' }); });
 
     test('half an intake is converted to an RFX, the intake is closed, and the CXO\'s '
-        + 'remaining half still reaches a submitted PR @Intake @RFX @Budget @S6 @Slow',
+        + 'unconverted half counts as consumed (a new intake for it is refused) @Intake @RFX @Budget @S6 @Slow',
         async ({ page }) => {
-            test.setTimeout(5_400_000); // 90 min — two CXO-to-PR chains back to back
+            test.setTimeout(3_600_000); // 60 min — one CXO-to-PR chain, then a refused intake
 
             const a = new NSEFoundationActions(page);
             await page.setViewportSize({ width: 1800, height: 900 });
@@ -94,21 +83,20 @@ test.describe('Intake — partial RFX conversion leaves the rest of the CXO reus
             await a.assertIntakeStatusProcessed();
             await a.takeScreenshot('s6_intake1_marked_processed');
 
-            // ── Chain 2: a SECOND intake on the SAME CXO for the remaining 50.
-            //    (buildRfxToForeclose opens the Intake tab itself.)
-            await buildRfxToForeclose(a, data, { skipCxo: true, intakeQty: INTAKE2_QTY });
-            const intake2 = a.getSavedIntakeCode();
-            expect(intake2, 'the second intake must be a new record, not intake 1')
-                .not.toBe(intake1);
-            console.log(`[S6] intake 2 ${intake2} (qty ${INTAKE2_QTY}) on CXO ${cxoCode}`);
-            await a.takeScreenshot('s6_chain2_foreclosed');
-
-            // The assertion that carries the scenario: the remaining CXO amount is
-            // still usable, so this award and PR submit go through cleanly too.
-            const pr2 = await buildAwardToPrSubmitted(a, data);
-            expect(pr2, 'the second chain must produce its own PR').not.toBe(pr1);
-            console.log(`[S6] chain 2 PR submitted: ${pr2} — remaining CXO amount was reusable`);
-            await a.takeScreenshot('s6_chain2_pr_submitted');
+            // ── A SECOND intake on the SAME CXO for the remaining 50 is REFUSED.
+            //    QA 2026-12-18: marking an intake Processed counts its unconverted
+            //    amount as CONSUMED, so the CXO has nothing left. The user sees the
+            //    toast "CXO <code> amount is consumed". (Until 2026-12-18 this test
+            //    expected the remaining half to be reusable.)
+            await a.clickIntakeTab();
+            await a.clickCreateIntake();
+            await a.assertIntakeCreatePage();
+            await a.waitForCreatePageLoaded();
+            const msg = await a.expectIntakeRefused(
+                () => a.createAndSubmitIntake(data, { qty: INTAKE2_QTY }), 'S6 second intake');
+            expect(msg, `a new intake on ${cxoCode} after ${intake1} was marked Processed should be refused`)
+                .toMatch(/amount is consumed/i);
+            await a.takeScreenshot('s6_second_intake_refused');
         });
 
 });

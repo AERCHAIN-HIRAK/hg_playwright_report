@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { NSEFoundationActions } from '../pages/NSEFoundationActions';
 import { v3ListingActions } from '../pages/v3ListingActions';
 import data from '../pages/V3ListingData.json';
+import { recordsInUseElsewhere } from '../pages/fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Invoice — cancelling an Accounted invoice
@@ -98,8 +99,15 @@ test.describe('Invoice — cancel an Accounted invoice', () => {
         const candidates = rows.map((r, i) => ({ ...r, code: rowCodes[i] })).filter(r => r.id && r.code);
         expect(candidates.length, 'could not resolve any invoice id from the listing rows').toBeGreaterThan(0);
 
+        // Skip invoices another worker's chain is driving right now — cancelling
+        // one would break that chain's payment step (parallel runs).
+        const busy = recordsInUseElsewhere();
         let picked = null;
         for (const c of candidates) {
+            if (busy.has(c.code) || busy.has(c.id)) {
+                console.log(`[S81] ${c.code} skipped — another worker's test is using it`);
+                continue;
+            }
             await openInvoice(page, c.id);
             const paid = await readPaidAmount(a);
             console.log(`[S81] ${c.code} (/invoices/${c.id}) Paid Amount = ${paid}`);

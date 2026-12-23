@@ -44,12 +44,15 @@ test.describe.serial('RFX Evaluation (scenario 35)', () => {
     test.describe.configure({ timeout: 900000 });
 
     test('convert a Released intake to an RFX carrying an Evaluation @RFX @Evaluation @S32 @Slow', async ({ page }) => {
-        test.setTimeout(900000);
+        test.setTimeout(1800000);
 
         const a = new NSEFoundationActions(page);
         await page.setViewportSize({ width: 1800, height: 900 });
-        page.setDefaultTimeout(30000);
         await a.openApp(data);
+        // Own CXO every run — a CXO already used by an intake is never reused (QA, 2026-12-15).
+        // Created before the 30 s default timeout below, which the CXO approvals can outlast.
+        await a.createFreshReleasedCxo(data, 'S32');
+        page.setDefaultTimeout(30000);
 
         // ── create a fresh intake and approve it until Released ──────────────
         // Same steps as the Happy Path intake test, but WITHOUT saveIntakeCode():

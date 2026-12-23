@@ -5,6 +5,7 @@ import data from '../pages/NSEFoundationData.json';
 import { snapshotFixtures, restoreFixtures } from '../pages/fixtureGuard';
 import fs from 'fs';
 import path from 'path';
+import { fixturePath } from '../pages/fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Cancelling a PO frees the PRC to be converted again — sheet scenario 146
@@ -80,7 +81,7 @@ test.describe.serial('PO cancel → PRC re-convert, then PRC cancel → PR re-pr
             expect(reqId && reqCode,
                 'S146_RESUME_PO_ID needs S146_RESUME_REQ_ID and S146_RESUME_REQ_CODE too — the PRC is '
                 + 'reached through the requisition').toBeTruthy();
-            const DATA_PATH = path.resolve('pages/NSEFoundationData.json');
+            const DATA_PATH = fixturePath();
             const cur = JSON.parse(fs.readFileSync(DATA_PATH, 'utf-8'));
             cur.savedRequisition = {
                 code: reqCode, id: reqId,
@@ -236,7 +237,7 @@ test.describe.serial('PO cancel → PRC re-convert, then PRC cancel → PR re-pr
             const reqCode = process.env.S147_RESUME_REQ_CODE;
             expect(reqId && reqCode,
                 'S147_RESUME_PO_ID needs S147_RESUME_REQ_ID and S147_RESUME_REQ_CODE too').toBeTruthy();
-            const DATA_PATH = path.resolve('pages/NSEFoundationData.json');
+            const DATA_PATH = fixturePath();
             const cur = JSON.parse(fs.readFileSync(DATA_PATH, 'utf-8'));
             cur.savedRequisition = {
                 code: reqCode, id: reqId,

@@ -323,7 +323,8 @@ export const NSEFoundation_Locators = {
 
     // ── GRN Create form ───────────────────────────────────────────────────────
     grnInvoiceNumberInput:   `(//*[contains(normalize-space(text()),'Invoice Number')]/following::input)[1]`,
-    grnDeliveryChallanInput: `(//*[contains(normalize-space(text()),'Delivery challan')]/following::input)[1]`,
+    // "Delivery challan" on the quantity template, "Delivery Challan" on "Default GRN - Value".
+    grnDeliveryChallanInput: `(//*[contains(normalize-space(text()),'Delivery challan') or contains(normalize-space(text()),'Delivery Challan')]/following::input)[1]`,
     grnDeliveryNoteRefInput: `(//*[contains(normalize-space(text()),'Delivery Note Reference')]/following::input)[1]`,
     // Document Date accepts typed input ("18 Jun 2026" → renders "18/06/2026")
     grnDocumentDateInput:    `input[placeholder="Enter Document Date"]`,
@@ -628,8 +629,8 @@ export const NSEFoundation_Locators = {
     //      never sees them — expandNonPoSections() first;
     //   2. the id carries a per-render random suffix ("Vendor Type-V5GCVvt0Av7T"),
     //      so it must be matched by PREFIX;
-    //   3. the app's label is misspelt "RPT FLag" (capital L) — match that, not
-    //      "RPT Flag".
+    //   3. the label was misspelt "RPT FLag" (capital L) until Dec 2026 and is
+    //      now "RPT Flag" — readVendorRptFlags matches it case-insensitively.
     // MSME is inconsistent: suffixed on some templates, bare on others, hence the
     // two-branch selector.
     nonPoLabelledField: (label) => `[id="${label}"], [id^="${label}-"]`,

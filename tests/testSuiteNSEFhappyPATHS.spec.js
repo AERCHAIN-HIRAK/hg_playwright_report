@@ -326,7 +326,7 @@ test.describe('NSEF Happy Paths', () => {
         // Edit → General details: 5 mandatory fields
         await a.clickPrEdit();
         await a.fillPrEffectiveFromDate();          // today (script execution date)
-        await a.fillPrEffectiveToDate(data);        // 2026-12-31
+        await a.fillPrEffectiveToDate(data);        // 2027-12-31
         await a.selectPrPurchaseType(data);         // First time/New
         await a.selectPrInwardRequiredYes();
         await a.selectPrInwardMatchingQuantity();

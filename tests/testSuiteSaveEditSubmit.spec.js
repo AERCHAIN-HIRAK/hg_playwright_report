@@ -4,6 +4,7 @@ import { NSEFoundation_Locators as L } from '../pages/NSEFoundationLocators';
 import data from '../pages/NSEFoundationData.json';
 import fs from 'fs';
 import path from 'path';
+import { fixturePath } from '../pages/fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Save → edit → submit during creation
@@ -22,7 +23,7 @@ import path from 'path';
 // A Draft has no header Edit button either; Edit lives in the More dropdown.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const DATA_FILE = path.resolve('pages/NSEFoundationData.json');
+const DATA_FILE = fixturePath();
 
 /**
  * Snapshot / restore pages/NSEFoundationData.json around a test.
@@ -79,9 +80,12 @@ test.describe('Save → edit → submit during creation', () => {
 
     // ── Intake (scenario 15) ──────────────────────────────────────────────────
     test('Intake: save as Draft → edit the title → Submit @SaveEdit @Intake @S15', async ({ page }) => {
+        test.setTimeout(1200000); // 20 min — own CXO + intake draft/edit/submit
         const a = new NSEFoundationActions(page);
         await page.setViewportSize({ width: 1800, height: 900 });
         await a.openApp(data);
+        // Own CXO every run — a CXO already used by an intake is never reused (QA, 2026-12-15).
+        await a.createFreshReleasedCxo(data, 'S15');
 
         await a.clickIntakeTab();
         await a.clickCreateIntake();

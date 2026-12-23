@@ -580,10 +580,16 @@ export class v3DetailActions {
      * in their text. A locator keyed on href would find nothing.
      */
     async findAttachmentLinks() {
+        // A filename with its extension, OR — since Dec 2026 — a long filename the
+        // app truncates IN THE DOM ("Invoice_NSEIX_1201_HG-Aut...", no title, no
+        // href), which the extension test alone never matched (S91 found "no
+        // attachment" on invoices that all carry one). A truncated name is one
+        // token: no spaces or slashes, which keeps "Dont Touch/HG …" values out.
         return this.page.$$eval('a', els => els
-            .filter(e => e.getBoundingClientRect().width > 0)
+            .filter(e => e.getBoundingClientRect().width > 0 && !e.getAttribute('href'))
             .map(e => (e.innerText || '').trim())
-            .filter(t => /\.(pdf|png|jpe?g|xlsx?|docx?|csv|txt)$/i.test(t)));
+            .filter(t => /\.(pdf|png|jpe?g|xlsx?|docx?|csv|txt)$/i.test(t)
+                || /^[^\s\/]{6,}(\.\.\.|…)$/.test(t)));
     }
 
     /**
@@ -827,6 +833,21 @@ export class v3DetailActions {
         });
     }
 
+    /** getBlueLinkTexts(), polled until a link matching `re` appears (or `timeout`
+     *  passes). The General Details links paint after the page looks loaded, so an
+     *  immediate read can come back empty on a PR that has them (S52, 2026-12-16:
+     *  PR-NSEFN-26-583 read as "no links" though its CXO link is there). */
+    async waitForBlueLinkTexts(re = /./, timeout = 120000) {
+        const end = Date.now() + timeout;
+        let links = [];
+        while (Date.now() < end) {
+            links = await this.getBlueLinkTexts();
+            if (links.some(t => re.test(t))) return links;
+            await this.page.waitForTimeout(3000);
+        }
+        return links;
+    }
+
     /**
      * Wait for a blue cross-transaction link to render.
      *
@@ -970,6 +991,11 @@ export class v3DetailActions {
         await dialog.getByRole('button', { name: /^Short close$/i }).first()
             .click({ timeout: 120000 });
         const r = await resp;
+        if (r && r.status() >= 400) {
+            // Keep the server's reason: a bare "400" tells nobody why (2026-12-18).
+            const body = (await r.text().catch(() => '')).slice(0, 1500);
+            console.log(`[SHORTCLOSE] ${r.request().method()} ${r.url().replace(/^https?:\/\/[^/]+/, '')} → ${r.status()}: ${body}`);
+        }
         await this.page.waitForTimeout(4000);
         return r ? r.status() : null;
     }
@@ -1000,7 +1026,7 @@ export class v3DetailActions {
     async readHeaderStatus() {
         return this.page.evaluate(() => {
             const t = (document.body.innerText || '').replace(/\s+/g, ' ');
-            const m = t.match(/(In-progress|In Progress|Short Closed|Short-closed|Completed|Cancelled|Submitted|Pending-approval)/i);
+            const m = t.match(/(Partially[- ]processed|In-progress|In Progress|Short Closed|Short-closed|Completed|Cancelled|Submitted|Pending-approval)/i);
             return m ? m[0] : '';
         });
     }

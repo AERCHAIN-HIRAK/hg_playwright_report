@@ -8,6 +8,7 @@ import data from '../pages/NSEFoundationData.json';
 import listingData from '../pages/V3ListingData.json';
 import fs from 'fs';
 import path from 'path';
+import { fixturePath } from '../pages/fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Short close returns the unspent PO balance to the budget — sheet scenario 60
@@ -44,7 +45,7 @@ import path from 'path';
 // The fixture file is snapshotted and restored, but the UAT records remain.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const DATA_PATH = path.resolve('pages/NSEFoundationData.json');
+const DATA_PATH = fixturePath();
 
 const PO_MODULE = listingData.modules.purchaseOrder;
 

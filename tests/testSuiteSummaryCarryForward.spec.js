@@ -3,6 +3,7 @@ import { NSEFoundationActions } from '../pages/NSEFoundationActions';
 import data from '../pages/NSEFoundationData.json';
 import fs from 'fs';
 import path from 'path';
+import { fixturePath } from '../pages/fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Summary carry-forward: CXO → Intake → RFX
@@ -21,7 +22,7 @@ import path from 'path';
 // at submit. Amend is offered as soon as the RFX is Released.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const DATA_FILE = path.resolve('pages/NSEFoundationData.json');
+const DATA_FILE = fixturePath();
 const stamp = Date.now();
 const SUMMARY = {
     cxo:    `HG CXO summary ${stamp}`,
@@ -104,7 +105,9 @@ test.describe.serial('Summary carry-forward CXO → Intake → RFX', () => {
         const baseCode = await a.readIntakeViewCode();
 
         // Amend (form pre-filled) → amend submit → approve
-        await a.amendIntake(d, '150', { onFormOpen: () => a.assertFormSummary(SUMMARY.intake) });
+        // Amend DOWN (100 → 80): an amend that raises the intake past its ₹2,00,000
+        // CXO is refused with "CXO … amount is consumed" (QA, 2026-12-18); it was 150.
+        await a.amendIntake(d, '80', { onFormOpen: () => a.assertFormSummary(SUMMARY.intake) });
         await a.assertOverviewSummary(SUMMARY.intake);
         await a.approveIntakeUntilReleased(d, 'Approved by automation');
         await a.assertIntakeStatusReleased();

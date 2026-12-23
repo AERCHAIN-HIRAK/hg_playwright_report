@@ -5,6 +5,7 @@ import data from '../pages/NSEFoundationData.json';
 import fs from 'fs';
 import { snapshotFixtures, restoreFixtures } from '../pages/fixtureGuard';
 import path from 'path';
+import { fixturePath } from '../pages/fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // INVOICE → DISPUTED.
@@ -46,7 +47,7 @@ import path from 'path';
 // necessarily set the instant the submit returns.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const DATA_PATH = path.resolve('pages/NSEFoundationData.json');
+const DATA_PATH = fixturePath();
 const readFixture = () => JSON.parse(fs.readFileSync(DATA_PATH, 'utf-8'));
 const PO_QTY = Number(data.intake.itemQty);   // 100
 const GRN_QTY = 50;

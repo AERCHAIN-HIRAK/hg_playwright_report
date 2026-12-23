@@ -6,6 +6,7 @@ import data from '../pages/NSEFoundationData.json';
 import fs from 'fs';
 import path from 'path';
 import { snapshotFixtures, restoreFixtures } from '../pages/fixtureGuard';
+import { fixturePath } from '../pages/fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SHEET SCENARIO 58
@@ -50,7 +51,7 @@ import { snapshotFixtures, restoreFixtures } from '../pages/fixtureGuard';
 // only; that path depends on ambient data and is for iteration, not CI.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const DATA_PATH = path.resolve('pages/NSEFoundationData.json');
+const DATA_PATH = fixturePath();
 const CAPP = 'https://nse-capp-uat.aerchain.io';
 const INVOICE_QTY = '70';
 // QA's scenario says 70 -> 100. Overridable so the mechanics can be proven with a

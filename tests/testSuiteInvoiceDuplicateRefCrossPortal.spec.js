@@ -7,6 +7,7 @@ import data from '../pages/NSEFoundationData.json';
 import { snapshotFixtures, restoreFixtures } from '../pages/fixtureGuard';
 import fs from 'fs';
 import path from 'path';
+import { fixturePath } from '../pages/fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Duplicate invoice reference ACROSS PORTALS — sheet scenarios 143 and 144
@@ -66,7 +67,7 @@ import path from 'path';
 // (S126b, 2026-09-08). The adopted PO must be invoice-free.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const DATA_PATH = path.resolve('pages/NSEFoundationData.json');
+const DATA_PATH = fixturePath();
 const CAPP_BASE = 'https://nse-capp-uat.aerchain.io';
 
 /** Point savedPurchaseOrder at a ready-made PO so the SAPP and CAPP helpers —

@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { NSEFoundationActions } from '../pages/NSEFoundationActions';
 import data from '../pages/NSEFoundationData.json';
+import { fixturePath } from '../pages/fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Scenario 113 — "Verify the system works as expected after clicking the
@@ -20,7 +21,7 @@ import data from '../pages/NSEFoundationData.json';
 // helpers in this area write savedCxo as a side effect.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const DATA_FILE = path.resolve('pages/NSEFoundationData.json');
+const DATA_FILE = fixturePath();
 
 test.describe('Double-click protection on Submit', () => {
 

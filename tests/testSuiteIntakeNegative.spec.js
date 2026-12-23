@@ -17,11 +17,18 @@ import data from '../pages/NSEFoundationData.json';
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ── Shared helper: login + navigate to a fresh Intake create page ────────────
-async function loginAndOpenIntakeCreate(page) {
+// freshCxo: tests that SUBMIT an intake link it to a CXO, and a CXO already used
+// by another intake must never be reused (QA, 2026-12-15) — so they first create
+// and release their own CXO, which the intake form then picks up from savedCxo.
+async function loginAndOpenIntakeCreate(page, { freshCxo = false } = {}) {
     const a = new NSEFoundationActions(page);
     await page.setViewportSize({ width: 1800, height: 900 });
 
     await a.openApp(data);
+    if (freshCxo) {
+        test.setTimeout(test.info().timeout + 900000);   // + 15 min for the CXO
+        await a.createFreshReleasedCxo(data, 'IntakeNeg');
+    }
 
     await a.clickIntakeTab();
     await a.clickCreateIntake();
@@ -195,7 +202,7 @@ test.describe('Intake Negative', () => {
     test('Create + submit intake → Reject with reason → status Rejected @IntakeNegative @Reject', async ({ page }) => {
         test.setTimeout(300000); // 5 min — full create + submit + reject
 
-        const a = await loginAndOpenIntakeCreate(page);
+        const a = await loginAndOpenIntakeCreate(page, { freshCxo: true });
 
         // Build a fresh intake and submit it so it lands in Pending Approval.
         await a.createAndSubmitIntake(data);
@@ -214,7 +221,7 @@ test.describe('Intake Negative', () => {
     test('Create + submit → Recall → Draft → edit → resubmit re-triggers the workflow @IntakeNegative @Recall', async ({ page }) => {
         test.setTimeout(420000); // 7 min — create + submit + recall + edit + resubmit + verify
 
-        const a = await loginAndOpenIntakeCreate(page);
+        const a = await loginAndOpenIntakeCreate(page, { freshCxo: true });
 
         // Build a fresh intake and submit it → Pending Approval.
         await a.createAndSubmitIntake(data);
@@ -269,7 +276,7 @@ test.describe('Intake Negative', () => {
 
     test('Pending Approval: Regenerate → Download → PDF shows correct status + fields @IntakeNegative @Document', async ({ page }) => {
         test.setTimeout(300000);
-        const a = await loginAndOpenIntakeCreate(page);
+        const a = await loginAndOpenIntakeCreate(page, { freshCxo: true });
 
         await a.createAndSubmitIntake(data); // → Pending Approval
 
@@ -283,7 +290,7 @@ test.describe('Intake Negative', () => {
 
     test('Rejected: Regenerate → Download → PDF shows correct status + fields @IntakeNegative @Document', async ({ page }) => {
         test.setTimeout(360000);
-        const a = await loginAndOpenIntakeCreate(page);
+        const a = await loginAndOpenIntakeCreate(page, { freshCxo: true });
 
         await a.createAndSubmitIntake(data);
         await a.rejectIntake('Rejected by automation'); // → Rejected
@@ -298,7 +305,7 @@ test.describe('Intake Negative', () => {
 
     test('Draft: Regenerate → Download → PDF shows correct status + fields @IntakeNegative @Document', async ({ page }) => {
         test.setTimeout(360000);
-        const a = await loginAndOpenIntakeCreate(page);
+        const a = await loginAndOpenIntakeCreate(page, { freshCxo: true });
 
         await a.createAndSubmitIntake(data);
         await a.recallIntake('Recalled by automation'); // → Draft
@@ -314,7 +321,7 @@ test.describe('Intake Negative', () => {
 
     test('Released: Regenerate → Download → PDF shows correct status + fields @IntakeNegative @Document', async ({ page }) => {
         test.setTimeout(600000); // 10 min — full approval to Released
-        const a = await loginAndOpenIntakeCreate(page);
+        const a = await loginAndOpenIntakeCreate(page, { freshCxo: true });
 
         await a.createAndSubmitIntake(data);
         await a.approveIntakeUntilReleased(data, 'Approved by automation'); // → Released
@@ -337,10 +344,14 @@ test.describe('Intake Negative', () => {
     test('Clone an intake → new intake → submit → approve to Released → only its own new workflows @IntakeNegative @Clone', async ({ page }) => {
         test.setTimeout(600000); // 10 min — source create + clone + full approval
 
-        const a = await loginAndOpenIntakeCreate(page);
+        const a = await loginAndOpenIntakeCreate(page, { freshCxo: true });
 
-        // Source intake → Pending Approval.
-        await a.createAndSubmitIntake(data);
+        // Source intake → Pending Approval, at HALF the CXO value (50 × ₹2,000 =
+        // ₹1,00,000). The clone copies it, so both together fill the ₹2,00,000 CXO
+        // exactly. A full-value source left no room: the clone was refused with
+        // "CXO … amount is consumed" (2026-12-18) — an intake can never exceed
+        // what is left on its CXO.
+        await a.createAndSubmitIntake(data, { qty: '50' });
         const sourceCode = await a.getCurrentIntakeCode();
         console.log(`[Clone] Source intake: ${sourceCode}`);
         await a.takeScreenshot('intake_clone_source');
@@ -374,7 +385,7 @@ test.describe('Intake Negative', () => {
     test('Amend a Released intake → change qty + title → submit → complete workflow → Workflow Stages Completed, code gets /1 then /2 @IntakeNegative @Amend', async ({ page }) => {
         test.setTimeout(1500000); // 25 min — create + approve to Released + two amends, each approved
 
-        const a = await loginAndOpenIntakeCreate(page);
+        const a = await loginAndOpenIntakeCreate(page, { freshCxo: true });
 
         // Get an intake to Released (Amend is only offered on Released intakes).
         await a.createAndSubmitIntake(data);
@@ -383,8 +394,11 @@ test.describe('Intake Negative', () => {
         await a.takeScreenshot('intake_amend_source_released');
         const baseCode = await a.readIntakeViewCode();
 
-        // Amend → change qty + append title → submit → amend workflow triggered.
-        await a.amendIntake(data, '150');
+        // Amend → LOWER qty + append title → submit → amend workflow triggered.
+        // Down, not up: the intake already uses the whole ₹2,00,000 CXO, and any
+        // amend that raises qty or price is refused with "CXO … amount is
+        // consumed" (QA, 2026-12-18). It used to go 100 → 150 → 200.
+        await a.amendIntake(data, '80');
         await a.takeScreenshot('intake_amend_submitted');
 
         // Complete the amend approval workflow.
@@ -401,12 +415,12 @@ test.describe('Intake Negative', () => {
 
         // Audit Logs records the amend changes (subject + line-item Qty) as From → To.
         await a.openIntakeAuditLogs();
-        await a.assertAuditLogShowsAmendChanges(data, '100', '150');
+        await a.assertAuditLogShowsAmendChanges(data, '100', '80');
         await a.takeScreenshot('intake_amend_audit_logs');
         await a.closeIntakeAuditLogs();
 
         // Second amend → approve → the code reads <code>/2.
-        await a.amendIntake(data, '200');
+        await a.amendIntake(data, '60');
         await a.approveIntakeUntilReleased(data, 'Approved by automation');
         await a.assertIntakeAmendSuffix(baseCode, 2);
         await a.takeScreenshot('intake_amend_second');
@@ -421,7 +435,7 @@ test.describe('Intake Negative', () => {
     test('Reassign Purchaser on a Released intake → add two, then replace → Activity Log captures both @IntakeNegative @Reassign', async ({ page }) => {
         test.setTimeout(600000); // 10 min — create + approve to Released + 2 reassignments
 
-        const a = await loginAndOpenIntakeCreate(page);
+        const a = await loginAndOpenIntakeCreate(page, { freshCxo: true });
 
         // Reassign Purchaser is only offered on Released intakes.
         await a.createAndSubmitIntake(data);
@@ -453,7 +467,7 @@ test.describe('Intake Negative', () => {
     test('Reassign User on a Released intake → select user + reason → Submit @IntakeNegative @ReassignUser', async ({ page }) => {
         test.setTimeout(600000); // 10 min — create + approve to Released + reassign user
 
-        const a = await loginAndOpenIntakeCreate(page);
+        const a = await loginAndOpenIntakeCreate(page, { freshCxo: true });
 
         // Reassign User is only offered on Released intakes.
         await a.createAndSubmitIntake(data);
@@ -477,7 +491,7 @@ test.describe('Intake Negative', () => {
     test('Mark Processed on a Released intake → status Processed → Activity Log captures it @IntakeNegative @MarkProcessed', async ({ page }) => {
         test.setTimeout(600000); // 10 min — create + approve to Released + mark processed
 
-        const a = await loginAndOpenIntakeCreate(page);
+        const a = await loginAndOpenIntakeCreate(page, { freshCxo: true });
 
         // Mark Processed is only offered on Released intakes.
         await a.createAndSubmitIntake(data);
@@ -509,6 +523,7 @@ test.describe('Intake Negative', () => {
         // cancelIntakeCreate already asserts we left /intakes/create.
         await a.takeScreenshot('intake_neg_cancelled');
     });
+
 
 });
 

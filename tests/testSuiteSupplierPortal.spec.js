@@ -2,6 +2,8 @@ import { test, expect } from '@playwright/test';
 import { NSEFoundationActions } from '../pages/NSEFoundationActions';
 import { SupplierPortalActions } from '../pages/SupplierPortalActions';
 import data from '../pages/NSEFoundationData.json';
+import { buildToGrnViaSapp } from '../pages/chainBuilders';
+import { sappAuctionActions } from '../pages/auctionActions';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Supplier-Portal E2E — the full happy path, but the three supplier-facing
@@ -182,6 +184,40 @@ test.describe.serial('Supplier Portal Happy Path', () => {
     });
 
     // ── 5. Award (foreclose → award → PR created) ─────────────────────────────────
+    // EC-074 (edge-case sheet): the supplier never sees the buyer's internal
+    // fields — GL / cost / profit centre, budget and BRF — on the SAPP RFX, nor
+    // in any Excel the page offers. (Email is out: Gmail 2FA.)
+    test('The SAPP RFX hides internal GL, budget and BRF fields from the supplier @EdgeCase @Supplier @SAPP @RFX @Visibility @EC074', async ({ page }, testInfo) => {
+        test.setTimeout(300000);
+        const s = new SupplierPortalActions(page);
+        await page.setViewportSize({ width: 1800, height: 900 });
+        await s.openRfxListing();
+        await s.openSavedRfxFromListing();
+        await page.waitForTimeout(8000);
+        const INTERNAL = /GL Account|Profit Center|Cost Center|SEBI Categorization|BRF|Budget|Dont Touch|Nature of Expense/i;
+        const body = await page.locator('body').innerText();
+        const leaks = body.split('\n').map(l => l.trim()).filter(l => INTERNAL.test(l));
+        console.log(`[EC074] internal-looking lines on the SAPP RFX: ${JSON.stringify(leaks)}`);
+        expect(leaks, 'internal buyer fields are visible to the supplier').toEqual([]);
+
+        const dl = page.locator('button:has(img[alt="Export"]), button:has-text("Download"), button:has-text("Export")').first();
+        if (await dl.isVisible().catch(() => false)) {
+            const [download] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), dl.click()]);
+            const file = testInfo.outputPath(download.suggestedFilename());
+            await download.saveAs(file);
+            const ExcelJS = (await import('exceljs')).default;
+            const wb = new ExcelJS.Workbook();
+            await wb.xlsx.readFile(file);
+            const cells = [];
+            wb.eachSheet(ws => ws.eachRow(r => r.eachCell(c => cells.push(String(c.value ?? '')))));
+            const excelLeaks = cells.filter(c => INTERNAL.test(c));
+            console.log(`[EC074] ${download.suggestedFilename()}: ${cells.length} cells, internal ${JSON.stringify(excelLeaks)}`);
+            expect(excelLeaks, 'internal buyer fields are in the supplier\'s RFX Excel').toEqual([]);
+        } else {
+            console.log('[EC074] the SAPP RFX page offers no Excel download');
+        }
+    });
+
     test('Award the RFX → foreclose → auto-created PR @Supplier @Award', async ({ page }) => {
         test.setTimeout(600000);
         const a = new NSEFoundationActions(page);
@@ -304,6 +340,22 @@ test.describe.serial('Supplier Portal Happy Path', () => {
         await a.takeScreenshot('invoice_pending_sync');
     });
 
+    // EC-124 (edge-case sheet): an invoice created on SAPP carries the PO's
+    // BRF Description (a bug fixed 2026-07-21 — regression guard).
+    test('A SAPP-created invoice carries the PO\'s BRF Description @EdgeCase @Supplier @SAPP @Invoice @BRF @EC124', async ({ page }) => {
+        test.setTimeout(300000);
+        const a = new NSEFoundationActions(page);
+        await page.setViewportSize({ width: 1800, height: 900 });
+        await a.openApp(data);
+        await a.openSavedPurchaseOrder(data);
+        const poBrf = (await a.readInvoiceFiguresText(['BRF - Description']))['BRF - Description'];
+        await a.openSavedInvoice(data);
+        const invBrf = (await a.readInvoiceFiguresText(['BRF - Description']))['BRF - Description'];
+        console.log(`[EC124] PO BRF "${poBrf}" | SAPP invoice BRF "${invBrf}"`);
+        expect(poBrf, 'the PO shows no BRF Description').toBeTruthy();
+        expect(invBrf, 'the SAPP-created invoice lost the PO\'s BRF Description').toBe(poBrf);
+    });
+
     // ── 10. Acknowledge → Accounted ───────────────────────────────────────────────
     test('Acknowledge the Pending Sync invoice via API → Accounted @Supplier @Ack', async ({ page }) => {
         test.setTimeout(180000);
@@ -318,3 +370,75 @@ test.describe.serial('Supplier Portal Happy Path', () => {
 
     // Payments intentionally excluded — known payment-creation bug.
 });
+
+// ── Edge cases (sheet 2026-12-08) on the supplier portal ─────────────────────
+
+// EC-118: an invoice the supplier raised on SAPP is rejected in CAPP with
+// remarks; the supplier must see those remarks on SAPP.
+test.describe.serial('SAPP invoice rejected with remarks', () => {
+
+    test.use({ actionTimeout: 60000, navigationTimeout: 120000 });
+    const REMARKS = `EC-118 rejected: wrong invoice date ${Date.now() % 100000}`;
+
+    test('Rejection remarks reach the supplier on SAPP @EdgeCase @Supplier @SAPP @Invoice @Reject @EC118', async ({ page }) => {
+        test.setTimeout(3600000);
+        const a = new NSEFoundationActions(page);
+        const s = new SupplierPortalActions(page);
+        await page.setViewportSize({ width: 1800, height: 900 });
+        await a.openApp(data);
+        await buildToGrnViaSapp(a, s, data);
+
+        await s.openPoListing();
+        await s.openSavedPoFromListing();
+        await s.createInvoiceFromPo(data);
+        const code = a.getSavedInvoiceCode();
+
+        await a.openApp(data);
+        await a.openSavedInvoice(data);
+        await a.rejectCappDoc(REMARKS, 'EC118');
+
+        await s.openSappModule('Invoices');
+        const search = page.getByPlaceholder(/Search with Code/i).first();
+        await search.fill(code);
+        await page.waitForTimeout(5000);
+        await page.locator('tbody tr', { hasText: code }).first().locator('a, td').first().click();
+        await page.waitForTimeout(10000);
+        const body = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
+        console.log(`[EC118] SAPP view of ${code}: ${body.slice(0, 600)}`);
+        expect(body, `the supplier cannot see the rejection remarks on ${code}`).toContain(REMARKS);
+    });
+});
+
+test.describe('SAPP listings', () => {
+
+    test.use({ actionTimeout: 60000, navigationTimeout: 120000 });
+
+    // EC-154: a supplier working with several NSE entities sees an Entity column,
+    // with a filter, on its listings. nsehg01@mail.com is on NSEIL and NSEF.
+    test('A multi-entity supplier sees an Entity column with a filter @EdgeCase @Supplier @SAPP @Entity @EC154', async ({ browser }) => {
+        test.setTimeout(300000);
+        const sapp = await sappAuctionActions.login(browser, 'nsehg01@mail.com');
+        const page = sapp.page;
+        const s = new SupplierPortalActions(page);
+        try {
+            for (const module of ['Purchase Orders', 'Invoices']) {
+                await s.openSappModule(module).catch(() => s.openSappModule(module.replace(/s$/, '')));
+                await page.waitForTimeout(5000);
+                const heads = (await page.locator('thead th').allInnerTexts()).map(h => h.trim());
+                console.log(`[EC154] ${module} columns: ${JSON.stringify(heads)}`);
+                // SAPP labels the NSE entity column "Customer" (NSEIL / National Stock Exchange ...).
+                const i = heads.findIndex(h => /entity|customer/i.test(h));
+                expect(i, `${module} listing has no Entity/Customer column`).toBeGreaterThanOrEqual(0);
+                const cells = await page.locator(`tbody tr td:nth-child(${i + 1})`).allInnerTexts();
+                const entities = new Set(cells.map(c => c.trim().split(/\s|-/)[0]).filter(Boolean));
+                console.log(`[EC154] ${module} entities on page 1: ${JSON.stringify([...entities])}`);
+                expect(entities.size, `${module} listing shows only one entity`).toBeGreaterThanOrEqual(2);
+                const th = page.locator('thead th').nth(i);
+                // The funnel is an icon image/span, not an svg/button (2026-12-11).
+                const filter = th.locator('img, svg, button, [role="button"], [class*="filter"], [class*="anticon"]').first();
+                expect(await filter.count(), `${module} Entity column has no filter`).toBeGreaterThan(0);
+            }
+        } finally { await sapp.close(); }
+    });
+});
+

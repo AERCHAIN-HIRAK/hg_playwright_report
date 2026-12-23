@@ -4,6 +4,7 @@ import data from '../pages/NSEFoundationData.json';
 import { snapshotFixtures, restoreFixtures } from '../pages/fixtureGuard';
 import fs from 'fs';
 import path from 'path';
+import { fixturePath } from '../pages/fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // One item, twice, on two delivery addresses → two separate RFXs — scenario 83
@@ -47,7 +48,7 @@ import path from 'path';
 // ─────────────────────────────────────────────────────────────────────────────
 
 const ROW_QTY = 50;
-const DATA_PATH = path.resolve('pages/NSEFoundationData.json');
+const DATA_PATH = fixturePath();
 
 let dataSnapshot = null;
 
@@ -65,6 +66,8 @@ test.describe('Intake — one item on two delivery addresses', () => {
         const a = new NSEFoundationActions(page);
         await page.setViewportSize({ width: 1800, height: 950 });
         await a.openApp(data);
+        // Own CXO every run — a CXO already used by an intake is never reused (QA, 2026-12-15).
+        await a.createFreshReleasedCxo(data, 'S83');
 
         // ── Intake form, through to the line-item grid ──────────────────────
         await a.clickIntakeTab();

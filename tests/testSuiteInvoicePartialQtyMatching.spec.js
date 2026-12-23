@@ -5,6 +5,7 @@ import data from '../pages/NSEFoundationData.json';
 import { snapshotFixtures, restoreFixtures } from '../pages/fixtureGuard';
 import fs from 'fs';
 import path from 'path';
+import { fixturePath } from '../pages/fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Sheet scenario 123 — partial-quantity matching across MULTIPLE invoices
@@ -43,7 +44,7 @@ import path from 'path';
 //
 // ─────────────────────────────────────────────────────────────────────────────
 
-const DATA_PATH = path.resolve('pages/NSEFoundationData.json');
+const DATA_PATH = fixturePath();
 const readFixture = () => JSON.parse(fs.readFileSync(DATA_PATH, 'utf-8'));
 
 // Must sum to data.intake.itemQty for the PO to complete.

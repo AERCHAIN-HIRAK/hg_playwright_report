@@ -196,8 +196,11 @@ export class prEditActions {
         await input.click();
         await this.page.locator(L.calendar).last()
             .waitFor({ state: 'visible', timeout: 120000 });
-        await this.page.locator(L.calendarNextMonth).last().click();
-        await this.page.waitForTimeout(500);
+        // Next month, one year on (user, 2026-12-21): 13 steps forward.
+        for (let i = 0; i < 13; i++) {
+            await this.page.locator(L.calendarNextMonth).last().click();
+            await this.page.waitForTimeout(300);
+        }
         await this.page.locator(L.calendarDay(day)).last().click();
         await this.page.waitForTimeout(800);
         const value = await input.inputValue();

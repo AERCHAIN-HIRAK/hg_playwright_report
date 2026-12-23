@@ -453,4 +453,48 @@ test.describe('Non-PO (CXO) Invoice', () => {
         console.log(`[S130] ${code} reads Rejected on the view page, the listing and the dashboard`);
     });
 
+
+    // ── Edge cases (sheet 2026-12-08) ────────────────────────────────────────
+
+    // EC-045: two invoices on one CXO, each 60% of it. Both forms are filled while
+    // the CXO still has the full budget. Tab 1 is submitted all the way through
+    // (invoice created); 5 s later tab 2 clicks the header Submit. Together they
+    // exceed the CXO, so tab 2 must be refused with Budget Exceeded.
+    // Dev deprioritised the simultaneous-submit race (2026-12-15): the budget check
+    // runs before the Workflow Summary popup, so this sequential case is the one
+    // that must hold.
+    test('Second invoice submitted 5 s after the first is created, together exceeding the CXO: it is refused @EdgeCase @NonPO @Budget @EC045', async ({ page }) => {
+        test.setTimeout(1500000);
+        const { a, cxoCode } = await cxoThenInvoiceForm(page);
+        const qty = String(Math.round(Number(data.nonPoInvoice.fullQty) * 0.6));   // 60 x 2000 = 120000
+
+        await a.fillNonPoBudgetCombination(data);
+        await a.selectNonPoBrf(data);
+        await a.fillNonPoInvoiceDetails(data);
+        await a.addNonPoLineItem(data, { qty, price: data.nonPoInvoice.fullPrice });
+
+        // Second tab, same CXO, same amount.
+        const page2 = await page.context().newPage();
+        await page2.setViewportSize({ width: 1800, height: 900 });
+        const b = new NSEFoundationActions(page2);
+        await b.openNonPoInvoiceCreatePage({ direct: true });
+        await b.uploadNonPoInvoiceDocument(data);
+        await b.selectNonPoTemplate(data);
+        await b.expandNonPoSections();
+        await b.selectNonPoCxo(cxoCode);
+        await b.fillNonPoBudgetCombination(data);
+        await b.selectNonPoBrf(data);
+        await b.fillNonPoInvoiceDetails(data);
+        await b.addNonPoLineItem(data, { qty, price: data.nonPoInvoice.fullPrice });
+
+        // Tab 1: submit through to the created invoice's detail page.
+        await a.submitInvoice();
+        console.log(`[EC045] first invoice created → ${page.url()}`);
+        // Tab 2: header Submit 5 s after the first invoice exists.
+        await page2.bringToFront();
+        await page2.waitForTimeout(5000);
+        const outcome = await b.submitNonPoInvoiceExpectingRejection();
+        await b.assertBudgetExceeded(outcome);
+        await page2.close();
+    });
 });

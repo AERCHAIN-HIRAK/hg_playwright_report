@@ -254,11 +254,13 @@ test.describe('RFX More Dropdown (Quote Request)', () => {
 
 test.describe('RFX Reject during workflow', () => {
     test('Sourcing event → submit → Reject at Pending Approval → status Rejected @RFX @Reject', async ({ page }) => {
-        test.setTimeout(1200000); // 20 min — intake to Released + sourcing + reject
+        test.setTimeout(2100000); // 35 min — own CXO + intake to Released + sourcing + reject
 
         const a = new NSEFoundationActions(page);
         await page.setViewportSize({ width: 1800, height: 900 });
         await a.openApp(data);
+        // Own CXO every run — a CXO already used by an intake is never reused (QA, 2026-12-15).
+        await a.createFreshReleasedCxo(data, 'RFX-Reject');
 
         // Build + approve an intake to Released so it can be sent for sourcing.
         await a.clickIntakeTab();

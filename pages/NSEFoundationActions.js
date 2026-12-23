@@ -6,6 +6,9 @@ import { PDFParse } from 'pdf-parse';
 import ExcelJS from 'exceljs';
 import fs from 'fs';
 import path from 'path';
+import { fixturePath, nextInvoiceNumber } from './fixturePath';
+import { v3ListingActions } from './v3ListingActions';
+import listingData from './V3ListingData.json';
 
 // Audit Logs (Org Settings) steps wait up to 60s each — slow-network tolerance.
 const AUDIT_WAIT = 60000;
@@ -38,7 +41,7 @@ export class NSEFoundationActions {
 
     /** Absolute path of the fixture file this instance reads and writes. */
     _dataPath() {
-        return this.dataPath ?? path.resolve('pages/NSEFoundationData.json');
+        return this.dataPath ?? fixturePath();
     }
 
     async takeScreenshot(name) {
@@ -353,7 +356,20 @@ export class NSEFoundationActions {
         }
 
         // Click the day
-        const dayBtn = this.page.locator(`xpath=//td[normalize-space()='${day}'] | //button[@name='day'][normalize-space()='${day}']`).first();
+        // The calendar also shows greyed days of the previous/next month, so a bare
+        // "first 29" can be Nov 29 on a December page (past + disabled → the click
+        // does nothing and the field stays empty; RFX submit then shows "Commercial
+        // Bid Due Date is empty" — lost EC062 on 2026-12-21). Skip outside/disabled.
+        const days = this.page.locator(`xpath=//td[normalize-space()='${day}'] | //button[@name='day'][normalize-space()='${day}']`);
+        let dayBtn = days.first();
+        for (let i = 0, n = await days.count(); i < n; i++) {
+            const skip = await days.nth(i).evaluate(el => [el, el.parentElement, el.querySelector('button')]
+                .filter(Boolean).some(e => e.disabled || e.getAttribute('aria-disabled') === 'true'
+                    || e.hasAttribute('data-outside') || e.hasAttribute('data-disabled')
+                    // real class tokens only — Tailwind variants like "disabled:opacity-50" sit on every day
+                    || String(e.className).split(/\s+/).some(t => !t.includes(':') && /outside|disabled/i.test(t))));
+            if (!skip) { dayBtn = days.nth(i); break; }
+        }
         await dayBtn.click();
         await this.page.waitForTimeout(400);
         await this.page.keyboard.press('Escape');
@@ -366,7 +382,7 @@ export class NSEFoundationActions {
         // Click the "Select date" trigger for Start Date
         const trigger = this.page.locator(`xpath=(//*[contains(normalize-space(text()),'Start Date')]/following::*[contains(text(),'Select date') or @placeholder='Select date'])[1]`);
         await trigger.click();
-        await this._pickDate(data.cxo.startDate);
+        await this._pickDate(serverToday());   // Start Date = test execution date (user, 2026-12-21)
     }
 
     async fillCxoEndDate(data) {
@@ -1094,6 +1110,23 @@ export class NSEFoundationActions {
         await this.approveAllStages('Approved by automation');
         await this.assertCxoStatusReleased();
         await this.saveCxoCode();
+    }
+
+    /** Create and release a brand-new CXO for THIS test, from wherever the app is
+     *  (logged in). Rule (QA, 2026-12-15): a CXO already turned into an Intake or
+     *  used for a CXO invoice must never be reused by another test — it may be
+     *  fully consumed — so every test that links a CXO makes its own. Writes
+     *  savedCxo, so the Intake / Non-PO helpers that read it pick this one up.
+     *  @returns {Promise<string>} the new CXO code */
+    async createFreshReleasedCxo(data, tag = 'CXO') {
+        await this.clickCxoTab();
+        await this.assertCxoListingPage();
+        await this.clickCreateCxo();
+        await this.assertCxoCreatePage();
+        await this.createAndReleaseCxo(data);
+        const code = this.getSavedCxoCode();
+        console.log(`[${tag}] fresh CXO for this test → ${code}`);
+        return code;
     }
 
     /** Fill every mandatory CXO create-form section (title, header, basic info,
@@ -1825,6 +1858,31 @@ export class NSEFoundationActions {
         }
     }
 
+    /** Intake create form: the CXO Transaction options that match `code`
+     *  (searching for it), without selecting anything. */
+    async getIntakeCxoOptions(code) {
+        const trigger = this.page.locator(IL.intakeCXOtransaction).first();
+        // The create form opens with every section collapsed (and Aiera open).
+        if (!await trigger.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false)) {
+            await this.closeAskAieraIfVisible().catch(() => {});
+            await this.expandIntakeSections();
+        }
+        await trigger.waitFor({ state: 'visible', timeout: 120000 });
+        await this._openDropdown(trigger, { hasSearch: true });
+        await this.page.locator(IL.intakeCXOtransactionSearch).last().fill(code);
+        await this.page.waitForTimeout(3000);
+        const opts = (await this.page.locator('xpath=//div[@role="option"]').allInnerTexts())
+            .map(t => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
+        await this.page.keyboard.press('Escape');
+        console.log(`[Intake] CXO options for "${code}" → ${JSON.stringify(opts)}`);
+        return opts;
+    }
+
+    /** Released Intake › More › Cancel → reason → Submit (same dialog as CXO). */
+    async cancelIntake(reason = 'Cancelled by automation') {
+        await this.cancelCxo(reason);
+    }
+
     async selectIntakeCXOTransaction(data) {
         // Read the CXO code fresh from disk — the imported `data` object is stale
         // when the CXO create test rewrote the JSON earlier in this same run.
@@ -1892,7 +1950,7 @@ export class NSEFoundationActions {
         if (!(await trigger.waitFor({ state: 'visible', timeout: 6000 }).then(() => true, () => false))) return;
         await trigger.scrollIntoViewIfNeeded();
         await trigger.click();
-        await this._pickDate(data.cxo.startDate);
+        await this._pickDate(serverToday());   // = CXO start: test execution date
         // _pickDate already presses Escape — no second Escape here (would close the form)
         await this.page.waitForTimeout(400);
     }
@@ -2182,7 +2240,7 @@ export class NSEFoundationActions {
      * take option 0 and row 2 option 1. fillIntakeLineItem always takes option 0,
      * which is why it cannot express this scenario on its own.
      */
-    async fillIntakeLineItemRow(data, { row = 1, qty = null, addressIndex = 0, tag = 'Intake' } = {}) {
+    async fillIntakeLineItemRow(data, { row = 1, qty = null, addressIndex = 0, billingIndex = 0, addressName = null, billingName = null, tag = 'Intake' } = {}) {
         const C = NSEFoundationActions.INTAKE_COL;
         const lineQty = String(qty ?? data.intake.itemQty);
 
@@ -2210,6 +2268,7 @@ export class NSEFoundationActions {
         await this.page.waitForTimeout(1500);
         const addrOpts = this.page.locator('[role="option"]');
         const addrCount = await addrOpts.count();
+        if (addressName) addressIndex = await this._optionIndexByName(addrOpts, addressName, `${tag}] delivery`);
         if (addrCount <= addressIndex) {
             throw new Error(`[${tag}] delivery address option ${addressIndex} was asked for but only `
                 + `${addrCount} are offered: ${JSON.stringify(await addrOpts.allInnerTexts())}`);
@@ -2228,10 +2287,18 @@ export class NSEFoundationActions {
         await this.page.keyboard.press('Tab');
         await this.page.keyboard.press('Enter');
         await this.page.waitForTimeout(1200);
-        const bilOpt = this.page.locator('[role="option"]').first();
-        await bilOpt.waitFor({ state: 'visible', timeout: 120000 });
-        await bilOpt.click();
+        const bilOpts = this.page.locator('[role="option"]');
+        await bilOpts.first().waitFor({ state: 'visible', timeout: 120000 });
+        const bilCount = await bilOpts.count();
+        if (billingName) billingIndex = await this._optionIndexByName(bilOpts, billingName, `${tag}] billing`);
+        if (bilCount <= billingIndex) {
+            throw new Error(`[${tag}] billing address option ${billingIndex} was asked for but only `
+                + `${bilCount} are offered: ${JSON.stringify(await bilOpts.allInnerTexts())}`);
+        }
+        const chosenBilling = (await bilOpts.nth(billingIndex).innerText()).replace(/\s+/g, ' ').trim();
+        await bilOpts.nth(billingIndex).click();
         await this.page.waitForTimeout(900);
+        console.log(`[${tag}] row ${row} billing address -> "${chosenBilling}"`);
 
         await this.page.keyboard.press('Tab');
         await this.page.keyboard.press('Enter');
@@ -2241,6 +2308,16 @@ export class NSEFoundationActions {
         await this.page.waitForTimeout(1200);
         console.log(`[${tag}] row ${row} filled: qty ${lineQty} @ ${data.intake.itemSuggestedPrice}`);
         return chosenAddress;
+    }
+
+    /** 0-based index of the first dropdown option whose text contains `name`
+     *  (case- and space-insensitive). Throws listing what IS offered. */
+    async _optionIndexByName(opts, name, tag = 'Option') {
+        const norm = (t) => t.replace(/\s+/g, ' ').trim().toLowerCase();
+        const texts = (await opts.allInnerTexts()).map(norm);
+        const i = texts.findIndex(t => t.includes(norm(name)));
+        if (i < 0) throw new Error(`[${tag} option "${name}" is not offered: ${JSON.stringify(texts)}`);
+        return i;
     }
 
     /** Fill the intake's single line-item row. `qty` overrides the fixture
@@ -2360,10 +2437,89 @@ export class NSEFoundationActions {
         // Step 3: Final Submit
         const finalSubmit = this.page.locator(IL.intakeFinalSubmit).first();
         await finalSubmit.waitFor({ state: 'visible', timeout: 120000 });
-        await finalSubmit.click();
-
-        await expect(this.page).toHaveURL(/overview/, { timeout: 120000 });
+        await this._submitIntakeAndAwaitOverview(finalSubmit);
         await this.page.waitForTimeout(1000);
+    }
+
+    /** Click the intake dialog's final Submit and wait for /overview.
+     *
+     *  A REFUSED submit is detected rather than waited out. The server answers
+     *  400 within a second (e.g. "CXO CXO-FNSE-26-1517 amount is consumed" — an
+     *  intake may never exceed what is left on its CXO), the app shows that
+     *  reason as a toast at the bottom right for a few seconds, and the dialog
+     *  simply stays open. Previously the test then waited 2 min for /overview and
+     *  failed with an unhelpful URL mismatch (16/18 Dec "hang on Creating…").
+     *
+     *  On refusal this reads the toast FROM THE PAGE and throws an Error with
+     *  `refused: true` and `reason` (the toast text) — expectIntakeRefused()
+     *  turns that into a pass for tests that expect the refusal. */
+    async _submitIntakeAndAwaitOverview(finalSubmit) {
+        const writes = [];
+        const onReq = (r) => { if (r.method() !== 'GET') writes.push({ r, t0: Date.now(), status: 'pending' }); };
+        let rejected = null;
+        let signalRejected;
+        const rejectedSeen = new Promise(res => { signalRejected = res; });
+        const onDone = async (r) => {
+            const w = writes.find(x => x.r === r); if (!w) return;
+            const resp = await r.response().catch(() => null);
+            w.status = resp ? resp.status() : 'no response'; w.ms = Date.now() - w.t0;
+            if (resp && resp.status() >= 400) {
+                w.body = (await resp.text().catch(() => '')).slice(0, 1500);
+                if (/\/intakes\b/.test(r.url()) && !rejected) { rejected = w; signalRejected(); }
+            }
+        };
+        const onFail = (r) => { const w = writes.find(x => x.r === r); if (w) { w.status = `failed: ${r.failure()?.errorText}`; w.ms = Date.now() - w.t0; } };
+        this.page.on('request', onReq); this.page.on('requestfinished', onDone); this.page.on('requestfailed', onFail);
+        const clickedAt = Date.now();
+        const describeWrites = () => JSON.stringify(writes.map(w => ({
+            req: `${w.r.method()} ${w.r.url().replace(/^https?:\/\/[^/]+/, '')}`,
+            status: w.status, ms: w.ms ?? Date.now() - w.t0, body: w.body })));
+        try {
+            await finalSubmit.click();
+            const outcome = await Promise.race([
+                this.page.waitForURL(/overview/, { timeout: 120000 }).then(() => 'created'),
+                rejectedSeen.then(() => 'refused'),
+            ]).catch(() => 'timeout');
+
+            if (outcome === 'created') {
+                console.log(`[Intake] /overview reached ${Math.round((Date.now() - clickedAt) / 1000)}s after Submit`);
+                return;
+            }
+            if (outcome === 'refused') {
+                let serverReason = '';
+                try { serverReason = JSON.parse(rejected.body).reason || ''; } catch { serverReason = rejected.body || ''; }
+                // The UI evidence: the toast the user sees (bottom right).
+                const toast = this.page.locator('[data-sonner-toast], [role="status"], [role="alert"], li[data-type]')
+                    .filter({ hasText: serverReason ? serverReason.slice(0, 40) : /./ }).first();
+                const uiText = await toast.waitFor({ state: 'visible', timeout: 15000 })
+                    .then(() => toast.innerText().then(t => t.trim()), () => '');
+                await this.takeScreenshot('intake_submit_refused').catch(() => {});
+                console.log(`[Intake] submit REFUSED ${Math.round((Date.now() - clickedAt) / 1000)}s after Submit — `
+                    + `toast: "${uiText || '(not caught)'}" | server ${rejected.status}: ${serverReason}`);
+                const err = new Error(`[Intake] submit refused: ${uiText || serverReason}`);
+                err.refused = true;
+                err.reason = uiText || serverReason;
+                err.uiText = uiText;
+                throw err;
+            }
+            console.log(`[Intake] submit did not reach /overview within ${Math.round((Date.now() - clickedAt) / 1000)}s. `
+                + `Write requests after Submit: ${describeWrites()}`);
+            await expect(this.page).toHaveURL(/overview/, { timeout: 1000 });
+        } finally {
+            this.page.off('request', onReq); this.page.off('requestfinished', onDone); this.page.off('requestfailed', onFail);
+        }
+    }
+
+    /** Run an intake submit flow that MUST be refused, and return the refusal
+     *  text the user saw (the toast). Fails if the intake was created instead. */
+    async expectIntakeRefused(flow, tag = 'Intake') {
+        const outcome = await flow().then(() => ({ created: true }), e => (e && e.refused ? e : Promise.reject(e)));
+        expect(outcome.created, `[${tag}] the intake was CREATED (${this.page.url()}) but should have been refused`)
+            .not.toBe(true);
+        expect(outcome.uiText, `[${tag}] the refusal toast was not shown to the user (server said: ${outcome.reason})`)
+            .toBeTruthy();
+        console.log(`[${tag}] refused as expected: "${outcome.uiText}"`);
+        return outcome.uiText;
     }
 
     // ── Intake – Approval Workflow ────────────────────────────────────────────
@@ -2788,6 +2944,53 @@ export class NSEFoundationActions {
     /** More → Clone → the pre-filled clone form → Submit → complete the
      *  Workflow-Summary popup. This template's clone has no empty date fields,
      *  so it submits as-is. Leaves the NEW (cloned) intake on its overview. */
+    /** Intake view › More › Clone, stopping on the pre-filled clone form. */
+    async openIntakeCloneForm() {
+        const more = this.page.locator(`xpath=${IL.intakeMoreBtn}`).first();
+        await more.waitFor({ state: 'visible', timeout: 120000 });
+        await more.click();
+        await this.page.waitForTimeout(600);
+        await this.page.locator(`xpath=${IL.intakeCloneOption}`).first().click({ timeout: 120000 });
+        await this.page.waitForURL(/\/intakes\/[^\/]+\/clone/, { timeout: 120000 });
+        await this.waitForCreatePageLoaded().catch(() => {});
+        await this.page.waitForTimeout(2000);
+        await this.closeAskAieraIfVisible().catch(() => {});
+    }
+
+    /** Text of the intake form's CXO Transaction picker. */
+    async readIntakeCxoField() {
+        const trigger = this.page.locator(IL.intakeCXOtransaction).first();
+        await trigger.waitFor({ state: 'visible', timeout: 120000 });
+        return (await trigger.innerText()).replace(/\s+/g, ' ').trim();
+    }
+
+    /** A Released CXO whose budget is fully used (Consumed = Value, nothing
+     *  pending), picked by its numbers rather than by position. { code, url } or null. */
+    async findFullyConsumedCxo(maxRows = 20) {
+        await this.page.goto(`https://nse-capp-v4-uat.aerchain.io/cxos`, { waitUntil: 'domcontentloaded', timeout: 120000 });
+        await this.page.waitForFunction(() => document.querySelectorAll('tbody tr a[href*="/cxos/"]').length > 0, null, { timeout: 120000 });
+        const rows = await this.page.evaluate(() => [...document.querySelectorAll('tbody tr')]
+            .map(r => ({ text: r.innerText.replace(/\s+/g, ' '), href: r.querySelector('a[href*="/cxos/"]')?.getAttribute('href') }))
+            .filter(r => r.href && /Released/.test(r.text)));
+        for (const r of rows.slice(0, maxRows)) {
+            const url = `https://nse-capp-v4-uat.aerchain.io${r.href}`;
+            await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 });
+            await this.page.waitForTimeout(6000);
+            const b = await this.readPendingBudgetRow({ close: true }).catch(() => null);
+            const code = (r.text.match(/CXO-[A-Z0-9-]+\d+(\/\d+)?/) || [])[0];
+            if (b && (b.empty || (b.pending === 0 && b.consumed > 0 && b.consumed >= b.transactionValue))) {
+                if (b.empty) {
+                    // "No pending budget" can also mean fully reverted — re-check isn't possible
+                    // from this dialog, so only accept rows whose figures prove consumption.
+                    continue;
+                }
+                console.log(`[CXO] fully consumed: ${code} ${JSON.stringify(b)}`);
+                return { code, url };
+            }
+        }
+        return null;
+    }
+
     async cloneIntake() {
         const more = this.page.locator(`xpath=${IL.intakeMoreBtn}`).first();
         await more.waitFor({ state: 'visible', timeout: 120000 });
@@ -2846,8 +3049,7 @@ export class NSEFoundationActions {
             await this.page.waitForTimeout(500);
         }
 
-        await finalSubmit.click();
-        await expect(this.page).toHaveURL(/overview/, { timeout: 120000 });
+        await this._submitIntakeAndAwaitOverview(finalSubmit);
         await this.page.waitForTimeout(1000);
         console.log('[Intake] Submitted via workflow popup');
     }
@@ -2876,6 +3078,73 @@ export class NSEFoundationActions {
     /** More → Amend (Released intake) → editable pre-filled form → change the
      *  line-item qty, append "automation amended" to the title → submit through
      *  the workflow popup. Leaves the intake in its amend-approval state. */
+    /** Intake view › More › Amend, landing on the amend form — or null when Amend
+     *  is not offered at all (returns the More menu's items instead). */
+    async openIntakeAmendForm() {
+        const more = this.page.locator(`xpath=${IL.intakeMoreBtn}`).first();
+        await more.waitFor({ state: 'visible', timeout: 120000 });
+        await more.click();
+        await this.page.waitForTimeout(1000);
+        const amendOpt = this.page.locator(`xpath=${IL.intakeAmendOption}`).first();
+        if (!await amendOpt.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false)) {
+            const items = (await this.page.locator('[role="menuitem"]').allInnerTexts()).map(t => t.trim());
+            await this.page.keyboard.press('Escape');
+            console.log(`[Amend] no Amend in More: ${JSON.stringify(items)}`);
+            return { offered: false, items };
+        }
+        const disabled = await amendOpt.evaluate(el => el.getAttribute('aria-disabled') === 'true' || el.hasAttribute('data-disabled'));
+        if (disabled) { await this.page.keyboard.press('Escape'); return { offered: false, items: ['Amend (disabled)'] }; }
+        await amendOpt.click();
+        await this.page.waitForURL(/\/intakes\/[^\/]+\/amend/, { timeout: 120000 });
+        await this.waitForCreatePageLoaded().catch(() => {});
+        await this.page.waitForTimeout(2000);
+        await this.closeAskAieraIfVisible().catch(() => {});
+        await this.expandIntakeSections().catch(() => {});
+        return { offered: true };
+    }
+
+    /** On an intake form: try to set row `row`'s Qty to `value`. Returns
+     *  { before, after, editable } — editable is false when the cell would not
+     *  take the new value. */
+    async tryEditIntakeRowQty(row, value) {
+        const C = NSEFoundationActions.INTAKE_COL;
+        // Find the Qty cell ONCE and keep its element index. Positions are useless
+        // after the first click: it scrolls the grid sideways and Qty then sits
+        // under the pinned "#" column (same x), so a re-read by x returned the row
+        // number and a double-click hit "#" (EC062 run, 2026-12-21). The "#" cell is
+        // the row's lowest DOM index; leave it out when measuring from Item.
+        const rows = await this.readIntakeGridRows();
+        const r = rows[row - 1];
+        if (!r) throw new Error(`[Amend] line-item row ${row} does not exist (grid has ${rows.length})`);
+        const numI = Math.min(...r.cells.map(c => c.i));
+        const scrollable = r.cells.filter(c => c.i !== numI);
+        const base = Math.min(...scrollable.map(c => c.left));
+        const qc = scrollable.find(c => Math.abs(c.left - (base + C.qty)) < 40);
+        if (!qc) throw new Error(`[Amend] no Qty cell on row ${row}: ${JSON.stringify(r.cells.map(c => `x${c.left}:${c.text}`))}`);
+        const cell = this.page.locator('div.w-full.h-full.flex.items-center').nth(qc.i - 1);
+        const read = async () => ((await cell.innerText().catch(() => '')) || '').replace(/,/g, '').trim();
+
+        const before = await read();
+        // On the AMEND grid a single click leaves focus on <body>; a double-click
+        // opens the Qty input on an editable line and does nothing on a locked
+        // (RFX-converted) one (probed live on INT-FNSE-26-1507, 2026-12-21).
+        // Aim at the cell's right edge, clear of the pinned "#" column.
+        await cell.scrollIntoViewIfNeeded().catch(() => {});
+        const box = await cell.boundingBox();
+        await cell.dblclick({ position: { x: Math.max(5, (box?.width ?? 40) - 15), y: (box?.height ?? 20) / 2 } });
+        const focused = await waitForEditorFocus(this.page).then(() => true, () => false);
+        if (focused) {
+            await this.page.keyboard.press('ControlOrMeta+a');
+            await this.page.keyboard.type(String(value));
+            await this.page.keyboard.press('Tab');
+            await this.page.waitForTimeout(1200);
+        }
+        const after = await read();
+        const editable = parseFloat(after) === parseFloat(value) && parseFloat(after) !== parseFloat(before);
+        console.log(`[Amend] row ${row} qty ${before} → tried ${value} → ${after} (editor opened: ${focused}, editable: ${editable})`);
+        return { before, after, editable };
+    }
+
     async amendIntake(data, newQty = '150', { onFormOpen = null } = {}) {
         const more = this.page.locator(`xpath=${IL.intakeMoreBtn}`).first();
         await more.waitFor({ state: 'visible', timeout: 120000 });
@@ -3281,6 +3550,43 @@ export class NSEFoundationActions {
         return out;
     }
 
+    /**
+     * More → Revert Pending Budget and try the bad inputs WITHOUT reverting
+     * anything that sticks (EC-033). Observed 2026-12-10: above-pending is clamped
+     * to the pending value, the minus sign is stripped, 0 is refused on Submit with
+     * "Rollback value must be greater than 0 for all selected items", and an
+     * unticked item disables Submit. Returns what each attempt did; leaves the
+     * dialog closed.
+     */
+    async checkRevertDialogValidation() {
+        const before = await this.readPendingBudgetRow();
+        expect(before.empty, 'CXO has no pending budget to test the revert dialog with').toBeFalsy();
+        const dialog = this.page.locator(`xpath=${IL.revertBudgetDialog}`).first();
+        const row = this.page.locator(`xpath=${IL.revertBudgetRow}`).first();
+        const input = row.locator(`xpath=${IL.revertBudgetRollbackInput}`).first();
+        const submit = this.page.locator(`xpath=${IL.revertBudgetSubmit}`).first();
+        await this.page.locator(`xpath=${IL.revertBudgetRemarks}`).first().fill('EC-033 validation check');
+
+        const typed = async (v) => { await input.fill(String(v)); await this.page.waitForTimeout(800); return input.inputValue(); };
+        const out = { pending: before.pending };
+        out.overPending = await typed(before.pending + 1);
+        out.negative = await typed(-5);
+
+        await typed(0);
+        await submit.click();
+        const msg = this.page.getByText('Rollback value must be greater than 0', { exact: false }).first();
+        out.zeroRefused = await msg.waitFor({ state: 'visible', timeout: 60000 }).then(() => true, () => false);
+        out.zeroDialogStillOpen = await dialog.isVisible();
+
+        await typed(1);
+        await row.locator(`xpath=${IL.revertBudgetRowCheckbox}`).first().click();
+        await this.page.waitForTimeout(800);
+        out.submitEnabledUnticked = await submit.isEnabled();
+        console.log(`[RevertBudget] validation → ${JSON.stringify(out)}`);
+        await this._closeRevertBudgetDialog(dialog);
+        return out;
+    }
+
     async _closeRevertBudgetDialog(dialog) {
         const cancel = dialog.getByRole('button', { name: /Cancel|Close/i }).first();
         if (await cancel.waitFor({ state: 'visible', timeout: 2000 }).then(() => true, () => false)) await cancel.click();
@@ -3635,27 +3941,43 @@ export class NSEFoundationActions {
         console.log('[Sourcing] Payment Terms selected');
     }
 
-    async fillSourcingExpectedDeliveryDate(data) {
+    /** A sourcing date that is never in the past. The fixture held fixed dates
+     *  (technical bid due 2026-12-14) and on that day the server refused every
+     *  RFX with 400 "Technical bid due date cannot be in the past" — and the UI
+     *  showed nothing, the Workflow Summary just stayed open. Use the fixture
+     *  date only while it is at least `daysAhead` days off, else today+daysAhead. */
+    _sourcingDate(fixtureDate, daysAhead, { sameYear = false } = {}) {
+        const d = new Date(`${serverToday()}T00:00:00Z`);
+        d.setUTCDate(d.getUTCDate() + daysAhead);
+        // Same day, NEXT year (user, 2026-12-21) — except the auction flow, which
+        // needs test-execution dates: it passes sameYear and gets today+daysAhead.
+        if (sameYear) return d.toISOString().slice(0, 10);
+        d.setUTCFullYear(d.getUTCFullYear() + 1);
+        const min = d.toISOString().slice(0, 10);
+        return fixtureDate && fixtureDate >= min ? fixtureDate : min;
+    }
+
+    async fillSourcingExpectedDeliveryDate(data, opts = {}) {
         const trigger = this.page.locator(`xpath=${L.sourcingExpectedDeliveryDate}`).first();
         await trigger.scrollIntoViewIfNeeded();
         await trigger.click();
-        await this._pickDate(data.sourcing.expectedDeliveryDate);
+        await this._pickDate(this._sourcingDate(data.sourcing.expectedDeliveryDate, 30, opts));
         console.log('[Sourcing] Expected Delivery Date filled');
     }
 
-    async fillSourcingCommercialBidDueDate(data) {
+    async fillSourcingCommercialBidDueDate(data, opts = {}) {
         const trigger = this.page.locator(`xpath=${L.sourcingCommercialBidDueDate}`).first();
         await trigger.scrollIntoViewIfNeeded();
         await trigger.click();
-        await this._pickDate(data.sourcing.commercialBidDueDate);
+        await this._pickDate(this._sourcingDate(data.sourcing.commercialBidDueDate, 8, opts));
         console.log('[Sourcing] Commercial Bid Due Date filled');
     }
 
-    async fillSourcingTechnicalBidDueDate(data) {
+    async fillSourcingTechnicalBidDueDate(data, opts = {}) {
         const trigger = this.page.locator(`xpath=${L.sourcingTechnicalBidDueDate}`).first();
         await trigger.scrollIntoViewIfNeeded();
         await trigger.click();
-        await this._pickDate(data.sourcing.technicalBidDueDate);
+        await this._pickDate(this._sourcingDate(data.sourcing.technicalBidDueDate, 7, opts));
         console.log('[Sourcing] Technical Bid Due Date filled');
     }
 
@@ -4235,6 +4557,47 @@ export class NSEFoundationActions {
             console.log(`[Award] Allocated qty not registered (cell shows "${cellText}") — retrying...`);
         }
         throw new Error('Allocated Quantity was not entered into the award grid');
+    }
+
+    /** Award EVERY line: fill each row's Allocated Quantity with its Pending
+     *  Awarded Quantity. fillAllocatedQuantity only does row 1, which left a
+     *  two-line RFX "Partially Awarded" (EC-093, 2026-12-11). Returns the count. */
+    async fillAllocatedQuantityAllRows() {
+        const pending = this.page.locator(L.awardPendingQtyCell);
+        await pending.first().waitFor({ state: 'visible', timeout: 120000 });
+        const n = await pending.count();
+        let filled = 0;
+        for (let i = 0; i < n; i++) {
+            const qty = String(parseFloat(((await pending.nth(i).textContent()) ?? '').replace(/[^\d.]/g, '')));
+            const cell = this.page.locator(L.awardAllocatedQtyCell).nth(i);
+            // The grid can hold a HIDDEN extra copy of a row (EC093, 2026-12-18:
+            // 2 real rows filled, then scrollIntoView waited 60s on an invisible
+            // 3rd). Skip a cell that never becomes visible once real rows are done.
+            // The real rows come first; the hidden copies follow (EC093 rerun: 2 real,
+            // then 15+ hidden). So the first hidden cell after a filled row ends the
+            // list — waiting on each hidden one cost 15s apiece.
+            const visible = await cell.waitFor({ state: 'visible', timeout: filled > 0 ? 3000 : 15000 })
+                .then(() => true, () => false);
+            if (!visible && filled > 0) {
+                console.log(`[Award] row ${i + 1}+: allocated-qty cells are hidden (not real rows) — ${filled} real row(s) filled`);
+                break;
+            }
+            await cell.scrollIntoViewIfNeeded();
+            let ok = false;
+            for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+                await cell.click();
+                await this.page.waitForTimeout(500);
+                await waitForEditorFocus(this.page);
+                await this.page.keyboard.type(qty);
+                await this.page.keyboard.press('Tab');
+                await this.page.waitForTimeout(800);
+                ok = ((await cell.textContent()) ?? '').replace(/[,\s]/g, '').includes(qty);
+            }
+            if (!ok) throw new Error(`Allocated Quantity was not entered on award row ${i + 1}`);
+            console.log(`[Award] row ${i + 1}: allocated ${qty}`);
+            filled++;
+        }
+        return filled;
     }
 
     // ── Award justification fields (sheet scenario 21) ───────────────────────
@@ -4878,6 +5241,7 @@ export class NSEFoundationActions {
             const heads = [...document.querySelectorAll('thead th')].map(t => t.innerText.trim());
             const col = (n) => heads.indexOf(n);
             const [cCode, cSup, cStatus, cRef] = [col('Code'), col('Supplier Name'), col('Status'), col('Reference')];
+            // Pending-review IS submitted (Capp Review workflow stage) — keep it.
             const dead = /^(cancel|reject|draft)/i;
             for (const tr of document.querySelectorAll('tbody tr')) {
                 const td = [...tr.querySelectorAll('td')].map(x => (x.innerText || '').trim());
@@ -5195,8 +5559,16 @@ export class NSEFoundationActions {
                 const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
                 if (t) errish.push(t.slice(0, 160));
             }
-            return { hits: [...new Set(hits)], errish: [...new Set(errish)].slice(0, 12) };
+            const passedShown = [...document.querySelectorAll('[role="dialog"], [class*="MuiDialog"]')]
+                .some(d => passed.test(d.innerText || ''));
+            return { hits: [...new Set(hits)], errish: [...new Set(errish)].slice(0, 12), passedShown };
         });
+        // The Validations popup saying "passed duplicate validation" keeps us on the
+        // form, which used to be scored as a silent refusal (2026-12-11).
+        if (!found.hits.length && found.passedShown) {
+            throw new Error('[INV] the duplicate invoice number was ACCEPTED — the Validations popup says '
+                + '"Invoice has passed duplicate validation".');
+        }
 
         // Parameterised: the SAME refusal has to be recognised on the review edit
         // page (/invoices/<id>/edit), not just the create page, for scenario 126(b).
@@ -5722,6 +6094,24 @@ export class NSEFoundationActions {
         console.log(`[PR] Purchase Type selected: ${await input.inputValue()}`);
     }
 
+    /** PR edit › Inward Required radio by value ("1" Yes / "0" No) and
+     *  Inward Matching Criterion by value ("quantity" / "value"). Throws with the
+     *  values actually offered when the wanted one is not there. */
+    async selectPrRadio(groupId, value, label) {
+        const group = this.page.locator(`div[id="${groupId}"]`).first();
+        await group.scrollIntoViewIfNeeded();
+        const radio = group.locator(`input[type="radio"][value="${value}"]`).first();
+        if (!await radio.count()) {
+            const offered = await group.locator('input[type="radio"]').evaluateAll(els => els.map(e => e.value));
+            throw new Error(`[PR] ${groupId} has no radio "${value}" — offered ${JSON.stringify(offered)}`);
+        }
+        await radio.check({ force: true });
+        await this.page.waitForTimeout(500);
+        console.log(`[PR] ${groupId} → ${label}`);
+    }
+    async selectPrInwardRequiredNo() { await this.selectPrRadio('Inward Required', '0', 'No'); }
+    async selectPrInwardMatchingValue() { await this.selectPrRadio('Inward Matching Criterion', 'value', 'Value'); }
+
     async selectPrInwardRequiredYes() {
         const radio = this.page.locator(L.prInwardRequiredYes).first();
         await radio.scrollIntoViewIfNeeded();
@@ -5759,6 +6149,33 @@ export class NSEFoundationActions {
             console.log('[PR] Approvers popup did not appear');
         }
         await this._quiet('PR submit'); // was a fixed 4s
+    }
+
+    /** PR edit page › Submit when the PR is worth more than its CXO has left:
+     *  the submit must be stopped with a budget message (EC-059). Returns the
+     *  message; closes the popup without creating anything. */
+    async submitPrExpectingBudgetExceeded() {
+        const btn = this.page.locator(`xpath=${L.prSubmitBtn}`).first();
+        await btn.scrollIntoViewIfNeeded();
+        await btn.click();
+        const dialog = this.page.locator('xpath=//div[contains(@class,"MuiDialog-root")]').filter({ visible: true }).last();
+        const budgetText = this.page.getByText(/budget/i).filter({ visible: true }).first();
+        await Promise.race([
+            dialog.waitFor({ state: 'visible', timeout: 120000 }),
+            budgetText.waitFor({ state: 'visible', timeout: 120000 }),
+        ]).catch(() => {});
+        await this.page.waitForTimeout(3000);
+        const text = ((await dialog.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+        const msgs = (await this.page.getByText(/budget/i).filter({ visible: true }).allInnerTexts())
+            .map(t => t.replace(/\s+/g, ' ').trim()).filter(t => t.length < 300);
+        console.log(`[PR] submit over budget → dialog "${text.slice(0, 300)}" | budget texts ${JSON.stringify(msgs)}`);
+        const popupSubmit = dialog.locator('xpath=.//button[normalize-space(.)="Submit"]').first();
+        const submitEnabled = await popupSubmit.isEnabled().catch(() => false);
+        const discard = dialog.locator('xpath=.//button[normalize-space(.)="Discard" or normalize-space(.)="Cancel" or @aria-label="close"]').first();
+        if (await discard.isVisible().catch(() => false)) await discard.click();
+        else await this.page.keyboard.press('Escape');
+        await this.page.waitForTimeout(1500);
+        return { dialog: text, messages: msgs, submitEnabled };
     }
 
     async assertPrSubmitted() {
@@ -5881,6 +6298,34 @@ export class NSEFoundationActions {
         await this.page.waitForTimeout(2500);
         console.log(`[PRC] Opened ${code} (Requisition Conversion View)`);
         return code;
+    }
+
+    /** Requisition Conversion View: one group per (delivery, billing) address
+     *  pair, each with its own "POs(N)". Hover EVERY group and collect its PO
+     *  codes, without opening any. EC093 (2026-12-22): a PR with two address
+     *  pairs showed two groups, POs(1) each — reading only the first undercounted. */
+    async readConversionPoCodes(tag = 'PRC') {
+        const counts = this.page.locator(`xpath=${L.conversionPoCountLink}`);
+        await counts.first().waitFor({ state: 'visible', timeout: 120000 });
+        const groups = [];
+        for (let g = 0; g < await counts.count(); g++) {
+            const c = counts.nth(g);
+            await c.scrollIntoViewIfNeeded();
+            const label = (await c.innerText()).replace(/\s+/g, ' ').trim();
+            let codes = [];
+            for (let attempt = 0; attempt < 4 && !codes.length; attempt++) {
+                await c.hover().catch(() => {});
+                await this.page.waitForTimeout(2000);
+                codes = [...new Set((await this.page.locator(`xpath=${L.poCodeLink}`).filter({ visible: true }).allInnerTexts())
+                    .map(t => t.trim()).filter(t => /^PO-NSEF/.test(t)))];
+            }
+            groups.push({ label, codes });
+            await this.page.mouse.move(5, 5);
+            await this.page.waitForTimeout(1500);
+        }
+        const all = [...new Set(groups.flatMap(x => x.codes))];
+        console.log(`[${tag}] conversion view: ${groups.length} group(s) ${JSON.stringify(groups)} → ${all.length} PO(s)`);
+        return { count: all.length, codes: all, groups };
     }
 
     // Hover "POs(N)" in the Requisition Conversion View → click the PO code in the
@@ -6160,6 +6605,17 @@ export class NSEFoundationActions {
         await this._pickReactDate(this.page.locator(L.grnDocumentDateInput).first(), today);
         const dateVal = await this.page.locator(L.grnDocumentDateInput).first().inputValue().catch(() => '');
         console.log(`[GRN] Filled Delivery Note Reference + Document Date (${today} → "${dateVal}")`);
+
+        // "Default GRN - Value" (Value-matched POs) also asks for Function,
+        // Department and Expense Nature; the quantity template has none of them.
+        for (const [label, value] of [['Function', data.cxo.function], ['Department', data.cxo.department],
+                                      ['Expense Nature', data.cxo.expenseNature]]) {
+            const field = this.page.locator(L.nonPoFieldById(label)).filter({ visible: true });
+            if (!await field.count()) continue;
+            if ((await field.first().inputValue().catch(() => '')).trim()) continue;
+            await this._selectAcById(label, value, { exact: false });
+            console.log(`[GRN] ${label} → "${value}"`);
+        }
     }
 
     // Verify the GRN line item's Received quantity matches the PO Quantity.
@@ -6177,6 +6633,60 @@ export class NSEFoundationActions {
      * grid is not in edit mode, so never trust one attempt, and the clear uses
      * ControlOrMeta+a — plain Control+a does not select the cell contents on macOS.
      */
+    /** PO view › Create: every menu item with its enabled state, e.g.
+     *  [{ label: 'GRN', disabled: false }, …]. Closes the menu again. */
+    async readPoCreateMenu() {
+        const btn = this.page.locator(`xpath=${L.poCreateBtn}`).first();
+        await btn.waitFor({ state: 'visible', timeout: 120000 });
+        await btn.click();
+        await this.page.waitForTimeout(1500);
+        const items = await this.page.locator('[role="menuitem"]').filter({ visible: true }).evaluateAll(els => els.map(e => ({
+            label: (e.innerText || '').trim(),
+            disabled: e.getAttribute('aria-disabled') === 'true' || e.classList.contains('Mui-disabled') || e.hasAttribute('disabled')
+                // The app greys an unavailable option by text colour ALONE: aria-disabled stays
+                // "false" and the click does nothing (PO-NSEFN-26-750/753, 2026-12-23).
+                // Greyed = alpha 0.25, enabled = 0.87.
+                || Number((getComputedStyle(e).color.match(/^rgba\([^)]*,\s*([\d.]+)\)$/) || [])[1] ?? 1) < 0.5,
+        })));
+        await this.page.keyboard.press('Escape');
+        await this.page.waitForTimeout(800);
+        console.log(`[PO] Create menu → ${JSON.stringify(items)}`);
+        return items;
+    }
+
+    /** Every action the PO view offers: header buttons plus the More menu. */
+    async readPoActions() {
+        const header = (await this.page.locator('button').filter({ visible: true }).allInnerTexts()).map(t => t.trim()).filter(Boolean);
+        const more = this.page.locator('xpath=//button[contains(normalize-space(.),"More")]').first();
+        let menu = [];
+        if (await more.isVisible().catch(() => false)) {
+            await more.click();
+            await this.page.waitForTimeout(1500);
+            menu = (await this.page.locator('[role="menuitem"]').filter({ visible: true }).allInnerTexts()).map(t => t.trim());
+            await this.page.keyboard.press('Escape');
+        }
+        console.log(`[PO] actions → header ${JSON.stringify(header)} | More ${JSON.stringify(menu)}`);
+        return { header, menu };
+    }
+
+    /** GRN form Submit when it must be refused: stays off /inwards/<id>.
+     *  Returns { refused, messages }. Discards any Workflow Summary it opened. */
+    async submitGrnExpectingRefusal() {
+        const submit = this.page.locator(`xpath=${L.grnSubmitBtn}`).first();
+        await submit.scrollIntoViewIfNeeded().catch(() => {});
+        await submit.click();
+        await this.page.waitForTimeout(3000);
+        const wfSubmit = this.page.locator(`xpath=${L.grnWorkflowSummarySubmitBtn}`).first();
+        if (await wfSubmit.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false)) {
+            await wfSubmit.click();
+        }
+        const created = await this.page.waitForURL(/\/inwards\/\d+/, { timeout: 30000 }).then(() => true, () => false);
+        const messages = await this.page.evaluate(() => [...document.querySelectorAll('[role=alert], [class*="Snackbar"], [class*="toast"], [role=dialog], [class*="error"]')]
+            .map(e => (e.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 8));
+        console.log(`[GRN] submit expecting refusal → created=${created} messages=${JSON.stringify(messages)}`);
+        return { refused: !created, messages, url: this.page.url() };
+    }
+
     async setGrnReceivedQty(qty) {
         const cell = this.page.locator(`xpath=${L.grnReceivedCell}`).first();
         await cell.waitFor({ state: 'visible', timeout: 120000 });
@@ -6434,21 +6944,10 @@ export class NSEFoundationActions {
     // persist it back to NSEFoundationData.json. The app rejects duplicate invoice
     // numbers, so every run must use a fresh one.
     _nextInvoiceNumber() {
-        const dataPath = this._dataPath();
-        const current = JSON.parse(fs.readFileSync(dataPath, 'utf-8'));
-        current.invoice = current.invoice || {};
-        const prev = current.invoice.invoiceNumber || 'INV-AUTO-000';
-        const m = prev.match(/^(.*?)(\d+)$/);
-        let next;
-        if (m) {
-            const n = parseInt(m[2], 10) + 1;
-            next = m[1] + String(n).padStart(m[2].length, '0');
-        } else {
-            next = `${prev}-1`;
-        }
-        current.invoice.invoiceNumber = next;
-        fs.writeFileSync(dataPath, JSON.stringify(current, null, 4), 'utf-8');
-        console.log(`[INV] Invoice number bumped: ${prev} → ${next}`);
+        // One counter for every worker (see pages/fixturePath.js); the minted
+        // number is also written into this instance's own fixture file.
+        const next = nextInvoiceNumber(this._dataPath());
+        console.log(`[INV] Invoice number minted: ${next}`);
         return next;
     }
 
@@ -6812,21 +7311,26 @@ export class NSEFoundationActions {
         // ("apiRequestContext.post: read ETIMEDOUT" on Invoice-FNSE-26-408, an
         // invoice that acked fine moments later). Retrying is safe: the ack is
         // idempotent per EXPENSE_RECORD_NO.
+        // A 502/503/504 from the gateway is transient too (2026-12-11: "503 Service
+        // Unavailable" on Invoice-FNSE-26-1260 cost a whole advance chain), so those
+        // are retried as well, 30s apart.
         let resp;
-        for (let attempt = 1; attempt <= 4; attempt++) {
+        const ATTEMPTS = 6;
+        for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
             try {
                 resp = await this.page.request.post(data.invoice.ackUrl, {
                     headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
                     data: payload,
                     timeout: 60000,
                 });
-                break;
+                if (![502, 503, 504].includes(resp.status()) || attempt === ATTEMPTS) break;
+                console.log(`[ACK] POST attempt ${attempt} got HTTP ${resp.status()} — retrying in 30s...`);
             } catch (e) {
                 const why = String(e).split('\n')[0];
-                if (attempt === 4) throw new Error(`[ACK] POST failed after 4 attempts — ${why}`);
-                console.log(`[ACK] POST attempt ${attempt} failed (${why}) — retrying in 10s...`);
-                await this.page.waitForTimeout(10000);
+                if (attempt === ATTEMPTS) throw new Error(`[ACK] POST failed after ${ATTEMPTS} attempts — ${why}`);
+                console.log(`[ACK] POST attempt ${attempt} failed (${why}) — retrying in 30s...`);
             }
+            await this.page.waitForTimeout(30000);
         }
         const body = await resp.text().catch(() => '');
         console.log(`[ACK] Response ${resp.status()}: ${body.slice(0, 300)}`);
@@ -6953,7 +7457,22 @@ export class NSEFoundationActions {
      * Single attempt on purpose: this CREATES a payment, so a retry after a
      * timeout whose request did land would book the payment twice.
      */
-    async createInvoicePaymentViaApi(data, { invoiceCode, paidAmount, tdsAmount, utr, paymentDate }) {
+    async createInvoicePaymentViaApi(data, args) {
+        const r = await this.postInvoicePaymentViaApi(data, args);
+        expect(r.ok, `Payment API returned ${r.status}: ${r.body}`).toBeTruthy();
+        // A 2xx is not enough: these APIs answer 200 with success:0/false on a
+        // business rejection.
+        if (r.rejected) throw new Error(`[PAY-API] payment rejected: ${r.body}`);
+        return r.json;
+    }
+
+    /**
+     * Same POST as createInvoicePaymentViaApi, but never throws on a refusal:
+     * returns { status, ok, json, body, rejected } so negative cases (overpayment,
+     * a repeated UTR) can assert on what the API said. rejected = non-2xx, or a
+     * 2xx carrying success:false/0.
+     */
+    async postInvoicePaymentViaApi(data, { invoiceCode, paidAmount, tdsAmount = 0, utr, paymentDate }) {
         const apiKey = process.env.NSEF_INVOICE_ACK_KEY || data.invoice.ackApiKey;
         const url = data.invoice.paymentApiUrl;
         if (!apiKey) throw new Error('Inbound API key missing (NSEF_INVOICE_ACK_KEY env or invoice.ackApiKey)');
@@ -6998,15 +7517,56 @@ export class NSEFoundationActions {
         });
         const body = await resp.text().catch(() => '');
         console.log(`[PAY-API] Response ${resp.status()}: ${body.slice(0, 500)}`);
-        expect(resp.ok(), `Payment API returned ${resp.status()}: ${body}`).toBeTruthy();
-        // A 2xx is not enough: these APIs answer 200 with success:0/false on a
-        // business rejection.
         let json = null;
         try { json = JSON.parse(body); } catch { /* non-JSON body */ }
-        if (json && (json.success === false || json.success === 0)) {
-            throw new Error(`[PAY-API] payment rejected: ${body.slice(0, 500)}`);
+        const rejected = !resp.ok() || (json && (json.success === false || json.success === 0));
+        return { status: resp.status(), ok: resp.ok(), json, body: body.slice(0, 500), rejected: !!rejected };
+    }
+
+    /**
+     * The invoice listing's "Payment Status" cell for `invoiceCode` (blank until
+     * a payment lands). Searches the listing by code and polls, because the
+     * inbound payment is applied asynchronously. Returns '' if the row or the
+     * column is not found before the deadline; `ready` decides when to stop early.
+     */
+    async readInvoicePaymentStatus(invoiceCode, { timeoutMs = 180000, ready = s => !!s, status = 'Accounted' } = {}) {
+        // The v3 invoice listing leaves Accounted invoices out of its default view
+        // and its search (2026-12-11: Invoice-FNSE-26-1246 searched → "No data"),
+        // so filter Status=<status> first — the same way S81 finds them.
+        const deadline = Date.now() + timeoutMs;
+        let payStatus = '';
+        for (let i = 1; ; i++) {
+            const listing = new v3ListingActions(this.page, listingData.modules.invoice);
+            await listing.navigateToListingPage(listingData.baseUrl);
+            await listing.waitForListingPageLoad(120000);
+            await listing.applyColumnFilter('Status', status);
+            const search = this.page.locator('xpath=//input[contains(@placeholder,"Search")]').first();
+            if (await search.isVisible().catch(() => false)) {
+                await search.fill(invoiceCode);
+                await this.page.waitForTimeout(5000);
+            }
+            await this.page.waitForFunction(
+                code => [...document.querySelectorAll('tbody tr')].some(r => r.innerText.includes(code)),
+                invoiceCode, { timeout: 60000 },
+            ).catch(() => {});
+            payStatus = await this.page.evaluate(code => {
+                const ths = [...document.querySelectorAll('th')].map(t => (t.textContent || '').trim());
+                const ci = ths.findIndex(h => h.startsWith('Payment Status'));
+                const row = [...document.querySelectorAll('tbody tr')].find(r => r.innerText.includes(code));
+                if (ci < 0) return '<no Payment Status column>';
+                if (!row) return '';
+                const td = row.querySelectorAll('td')[ci];
+                const text = ((td || {}).textContent || '').trim();
+                if (text) return text;
+                // The column is an icon: <span class="progress-in-progress|progress-completed|…">.
+                const icon = td?.querySelector('[class*="progress-"]');
+                const state = (icon?.className.match(/progress-([a-z-]+)/) || [])[1] || '';
+                return { 'in-progress': 'Partial', 'completed': 'Paid' }[state] || (state ? `icon:${state}` : '');
+            }, invoiceCode);
+            console.log(`[PAY] ${invoiceCode} listing (Status=${status}) Payment Status = "${payStatus}"`);
+            if (ready(payStatus) || Date.now() > deadline) return payStatus;
+            await this.page.waitForTimeout(10000);
         }
-        return json;
     }
 
     /**
@@ -7014,6 +7574,24 @@ export class NSEFoundationActions {
      * TDS Deducted, Paid Amount. Returns { label: { text, value } } where value
      * is the parsed number (₹ 1,50,000.00 → 150000) or NaN if unreadable.
      */
+    /** Invoice view: the text shown after each label (first non-empty leaf
+     *  within the next few), e.g. { Department: 'Premises' }. */
+    async readInvoiceFiguresText(labels) {
+        await this.page.getByText('General Details').first().waitFor({ state: 'visible', timeout: 120000 }).catch(() => {});
+        return this.page.evaluate((labels) => {
+            const txt = e => (e.textContent || '').replace(/\s+/g, ' ').trim();
+            const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+            const leaves = [...document.querySelectorAll('body *')].filter(e => !e.children.length && vis(e));
+            const out = {};
+            for (const label of labels) {
+                const i = leaves.findIndex(e => txt(e).replace(/:\s*$/, '') === label);
+                const val = i < 0 ? null : leaves.slice(i + 1, i + 4).find(e => txt(e));
+                out[label] = val ? txt(val) : null;
+            }
+            return out;
+        }, labels);
+    }
+
     async readInvoiceFigures(labels) {
         const raw = await this.page.evaluate((labels) => {
             const txt = e => (e.textContent || '').replace(/\s+/g, ' ').trim();
@@ -7098,6 +7676,32 @@ export class NSEFoundationActions {
         const toast = this.page.locator(L.paymentSuccessToast).filter({ hasText: /\S/ }).first();
         await expect(toast).toBeVisible({ timeout: 120000 });
         console.log(`[PAY] Success message: ${((await toast.textContent()) ?? '').trim().slice(0, 120)}`);
+    }
+
+    /** Accounted invoice view › + Payment → amount, UTR, today → Submit, through
+     *  the UI drawer (no API). Returns { accepted, messages }: accepted when the
+     *  success toast shows; otherwise the drawer's messages and the drawer is
+     *  closed. */
+    async payInvoiceViaUi(amount, utr) {
+        const add = this.page.locator(`xpath=${L.invoiceAddPaymentBtn}`).first();
+        if (!await add.waitFor({ state: 'visible', timeout: 60000 }).then(() => true, () => false)) {
+            console.log('[PAY] the invoice offers no + Payment');
+            return { accepted: false, messages: ['no + Payment button on the invoice'] };
+        }
+        await this.clickAddPayment();
+        await this.fillPaymentForm(amount, utr, serverToday());
+        await this.submitPayment();
+        const toast = this.page.locator(L.paymentSuccessToast).filter({ hasText: /\S/ }).first();
+        const accepted = await toast.waitFor({ state: 'visible', timeout: 60000 }).then(() => true, () => false);
+        const messages = await this.page.evaluate(() => [...document.querySelectorAll('[role=alert], [class*="Snackbar"], [class*="error"], [class*="helper"], [role=dialog]')]
+            .map(e => (e.innerText || '').replace(/\s+/g, ' ').trim()).filter(t => t && t.length < 300).slice(0, 10));
+        console.log(`[PAY] UI payment ${amount} / ${utr} → accepted=${accepted} messages=${JSON.stringify(messages)}`);
+        if (!accepted) {
+            const cancel = this.page.locator('xpath=//button[normalize-space(.)="Cancel"]').filter({ visible: true }).last();
+            if (await cancel.isVisible().catch(() => false)) await cancel.click(); else await this.page.keyboard.press('Escape');
+            await this.page.waitForTimeout(1500);
+        }
+        return { accepted, messages };
     }
 
     async openInvoiceTransactionsTab() {
@@ -8595,6 +9199,77 @@ export class NSEFoundationActions {
         return this.page.locator(`xpath=${L.muiAcInputFor(label)}`).first();
     }
 
+    // ── Supplier block / unblock (v3 supplier view › More) ──────────────────
+    // Only ever on the spare supplier HG HF Test 001 (id 30485), and every block
+    // is undone (user, 2026-12-10). The Block dialog is "Reason for Blocking
+    // Supplier" with an alert naming the open POs, a Remarks textarea and
+    // Cancel / Submit.
+
+    async openSupplier(id) {
+        await this.page.goto(`https://nse-capp-uat.aerchain.io/suppliers/${id}`, { waitUntil: 'domcontentloaded', timeout: 120000 });
+        await this.page.locator('xpath=//button[normalize-space(.)="Overview"]').first().waitFor({ state: 'visible', timeout: 120000 });
+        await this.page.waitForTimeout(3000);
+    }
+
+    async _supplierMoreItems() {
+        await this.page.locator('xpath=//button[contains(normalize-space(.),"More")]').first().click({ timeout: 120000 });
+        await this.page.waitForTimeout(1500);
+        return (await this.page.locator('[role="menuitem"]').filter({ visible: true }).allInnerTexts()).map(t => t.trim());
+    }
+
+    /** More › Block|Unblock → remarks → Submit. Returns the dialog's text (the
+     *  Block one carries the open-PO alert). */
+    async _supplierBlockAction(id, action, reason) {
+        await this.openSupplier(id);
+        const items = await this._supplierMoreItems();
+        expect(items, `More menu on supplier ${id} has no "${action}"`).toContain(action);
+        await this.page.locator(`xpath=//*[@role="menuitem"][normalize-space(.)="${action}"]`).first().click();
+        const dialog = this.page.locator('[role="dialog"]').filter({ visible: true }).last();
+        await dialog.waitFor({ state: 'visible', timeout: 120000 });
+        await this.page.waitForTimeout(1500);
+        const text = (await dialog.innerText()).replace(/\s+/g, ' ').trim();
+        await dialog.locator('textarea').first().fill(reason);
+        await dialog.locator('xpath=.//button[normalize-space(.)="Submit"]').click();
+        await dialog.waitFor({ state: 'hidden', timeout: 120000 });
+        await this.page.waitForTimeout(3000);
+        console.log(`[SUP] ${action} supplier ${id} — dialog: "${text.slice(0, 200)}"`);
+        return text;
+    }
+
+    async blockSupplier(id, reason = 'Blocked by automation') { return this._supplierBlockAction(id, 'Block', reason); }
+    async unblockSupplier(id, reason = 'Unblocked by automation') { return this._supplierBlockAction(id, 'Unblock', reason); }
+
+    /** True when the supplier's More menu offers Unblock (i.e. it is blocked). */
+    async isSupplierBlocked(id) {
+        await this.openSupplier(id);
+        const items = await this._supplierMoreItems();
+        await this.page.keyboard.press('Escape');
+        return items.includes('Unblock');
+    }
+
+    /** Safety net: unblock if a previous run died between block and unblock. */
+    async ensureSupplierUnblocked(id) {
+        if (await this.isSupplierBlocked(id)) {
+            console.log(`[SUP] supplier ${id} was left blocked — unblocking`);
+            await this.unblockSupplier(id, 'Unblocked by automation (left blocked by an earlier run)');
+        }
+    }
+
+    /** Non-PO invoice form: the Supplier options matching `search` (nothing selected). */
+    async nonPoSupplierOptions(search) {
+        const inp = await this._resolveVisible(L.nonPoFieldById('Supplier'), 'Supplier');
+        const current = await inp.inputValue().catch(() => '');
+        await inp.click();
+        await inp.fill(String(search));
+        const opts = this.page.locator(L.muiAcOption);
+        for (let w = 0; w < 15000 && await opts.count() === 0; w += 500) await this.page.waitForTimeout(500);
+        await this.page.waitForTimeout(1000);
+        const texts = (await opts.allInnerTexts()).map(t => t.trim()).filter(Boolean);
+        await this.page.keyboard.press('Escape');
+        console.log(`[NONPO] Supplier was "${current}"; options for "${search}" → ${JSON.stringify(texts)}`);
+        return { current, options: texts };
+    }
+
     async _acOptions(label) {
         const inp = this._ac(label);
         await inp.waitFor({ state: 'visible', timeout: 120000 });
@@ -8745,6 +9420,44 @@ export class NSEFoundationActions {
 
     /** Choose the CXO invoice template. Options seen: "RC Invoice",
      *  "PO Invoice NSEF", "CXO Template (Dev)", "NSEF Credit Note". */
+    // ── Credit notes (user's steps, 2026-12-10): Invoice create → upload →
+    // "NSEF Credit Note" template → pick the Accounted parent in "Select Invoice"
+    // beside the template → everything (dimensions, line) populates from it.
+
+    async openCreditNoteForm(data, parentCode) {
+        await this.openNonPoInvoiceCreatePage({ direct: true });
+        await this.uploadNonPoInvoiceDocument(data);
+        await this.selectNonPoTemplate({ ...data, nonPoInvoice: { ...data.nonPoInvoice, template: 'NSEF Credit Note' } });
+        const picker = this.page.locator('xpath=//label[normalize-space(.)="Select Invoice"]/following::input[1]').first();
+        await picker.waitFor({ state: 'visible', timeout: 120000 });
+        await picker.click();
+        await picker.fill(parentCode);
+        const opt = this.page.locator(L.muiAcOption).filter({ hasText: parentCode }).first();
+        await opt.waitFor({ state: 'visible', timeout: 120000 });
+        await opt.click();
+        // The parent's data streams in; wait for the line to land.
+        await this.page.getByText('Grand Total').first().waitFor({ state: 'visible', timeout: 120000 });
+        await this.page.waitForTimeout(6000);
+        // A credit note needs its own number, not the parent's.
+        await this._fillTextById('Invoice Number', this._nextInvoiceNumber());
+        console.log(`[CN] credit note form on ${parentCode}`);
+    }
+
+    /** Field values on the credit note form by label/id prefix. */
+    async readFormFieldValues(labels) {
+        const out = {};
+        for (const label of labels) {
+            const inp = this.page.locator(L.nonPoLabelledField(label)).first();
+            out[label] = (await inp.inputValue().catch(() => '')).trim();
+        }
+        return out;
+    }
+
+    async setCreditNoteQty(qty) {
+        await this._setGridCell(L.nonPoGridColIds.quantity, qty);
+        await this.page.waitForTimeout(2000);
+    }
+
     async selectNonPoTemplate(data) {
         const name = data.nonPoInvoice.template;
         const inp = this.page.locator(L.nonPoTemplateInput).first();
@@ -9012,7 +9725,10 @@ export class NSEFoundationActions {
     async readVendorRptFlags() {
         await this.expandNonPoSections();
         const read = async (label) => {
-            const loc = this.page.locator(L.nonPoLabelledField(label));
+            // Case-insensitive: the app spelt the label "RPT FLag" until Dec 2026
+            // and now spells it "RPT Flag" — an exact match read the field as
+            // absent on every template (16/18 Dec runs).
+            const loc = this.page.locator(`[id="${label}" i], [id^="${label}-" i]`);
             if (!await loc.count().then(n => n > 0).catch(() => false)) return null;
             for (let i = 0; i < 8; i++) {
                 const v = (await loc.first().inputValue().catch(() => '')).trim();
@@ -9023,7 +9739,7 @@ export class NSEFoundationActions {
         };
         const flags = {
             vendorType: await read('Vendor Type'),
-            rptFlag:    await read('RPT FLag'),
+            rptFlag:    await read('RPT Flag'),
             msme:       await read('MSME vendor?'),
         };
         console.log(`[VENDORRPT] Vendor Type=${JSON.stringify(flags.vendorType)} `
@@ -9535,6 +10251,68 @@ export class NSEFoundationActions {
         return { id, code };
     }
 
+    /** PO › Create › Request Advance for `amount` (PO line qty `qty`, so the line
+     *  price is amount/qty) and submit it. Returns nothing; find it afterwards
+     *  with openAdvanceForPo. */
+    async requestPoAdvance(amount, qty = 100) {
+        await this.clickPoRequestAdvance();
+        await this.fillPoAdvanceHeader(amount);
+        await this.setPoAdvanceLinePrice(amount / qty, amount);
+        await this.submitPoAdvance();
+    }
+
+    /** Same request, but the server must refuse it. The drawer only resets on a
+     *  refusal (no message on screen, seen 2026-12-10), so the proof is the
+     *  create call's own answer: 4xx / success:0. Returns the server's reason. */
+    async requestPoAdvanceExpectingRefusal(amount, qty = 100) {
+        await this.clickPoRequestAdvance();
+        await this.fillPoAdvanceHeader(amount);
+        await this.setPoAdvanceLinePrice(amount / qty, amount);
+        const created = this.page.waitForResponse(
+            r => /\/advances\/v2/.test(r.url()) && r.request().method() === 'POST', { timeout: 120000 });
+        await this._clickVisibleSubmit();
+        await this._workflowSummaryDialog().waitFor({ state: 'visible', timeout: 120000 });
+        await this._workflowSummaryDialog().locator('xpath=.//button[normalize-space(.)="Submit"]').click();
+        const resp = await created;
+        const body = await resp.text().catch(() => '');
+        let json = null;
+        try { json = JSON.parse(body); } catch { /* non-JSON */ }
+        console.log(`[ADV] over-ceiling request → ${resp.status()} ${body.slice(0, 300)}`);
+        expect(!resp.ok() || json?.success === 0 || json?.success === false,
+            `advance of ${amount} over the PO value was accepted: ${resp.status()} ${body.slice(0, 300)}`).toBe(true);
+        await this.page.keyboard.press('Escape').catch(() => {});
+        return json?.reason ?? body;
+    }
+
+    /** Advance view › Cancel. Only offered while Accounted (user, 2026-12-10). */
+    async cancelAdvance(reason = 'Cancelled by automation') {
+        await this.page.locator('xpath=//button[normalize-space(.)="Cancel"]').first().click({ timeout: 120000 });
+        await this._confirmCancelDialog(reason);
+        console.log('[ADV] advance cancelled');
+    }
+
+    /** Cancel with an empty "Cancellation Notes": Confirm must not go through —
+     *  the dialog stays open. Closes it with the X afterwards. */
+    async assertAdvanceCancelNeedsReason() {
+        await this.page.locator('xpath=//button[normalize-space(.)="Cancel"]').first().click({ timeout: 120000 });
+        const dialog = this.page.locator('[role="dialog"]').filter({ hasText: 'Cancellation Notes' }).last();
+        await dialog.waitFor({ state: 'visible', timeout: 120000 });
+        await dialog.locator('xpath=.//button[normalize-space(.)="Confirm"]').click();
+        await this.page.waitForTimeout(5000);
+        await expect(dialog, 'Confirm with no reason should leave the dialog open').toBeVisible();
+        await dialog.locator('button[aria-label="close"]').click();
+        await dialog.waitFor({ state: 'hidden', timeout: 120000 });
+        console.log('[ADV] cancel without a reason was refused');
+    }
+
+    /** The advance view offers no Cancel (Paid / utilised advances). */
+    async assertAdvanceHasNoCancel(id) {
+        await this.page.goto(`${L.advanceListUrl}/${id}`, { waitUntil: 'domcontentloaded', timeout: 120000 });
+        await this.page.locator('xpath=//button[normalize-space(.)="Overview"]').first().waitFor({ state: 'visible', timeout: 120000 });
+        await this.page.waitForTimeout(3000);
+        await expect(this.page.locator('xpath=//button[normalize-space(.)="Cancel"]')).toHaveCount(0);
+    }
+
     async assertAdvanceStatus(id, status) {
         await expect(async () => {
             await this.page.goto(`${L.advanceListUrl}/${id}`, { waitUntil: 'domcontentloaded', timeout: 120000 });
@@ -9576,6 +10354,30 @@ export class NSEFoundationActions {
     /** Invoice › General Details › Advance: tick `code` in the Select Advances
      *  dialog and Save. Only works once a line item exists — before that, Save is
      *  refused with "Advances used amount can not exceed Invoice Amount". */
+    /** Invoice › General Details › Advance: open "Select Advances" and return the
+     *  dialog's text WITHOUT ticking anything (or '' when the field is not there). */
+    async readInvoiceAdvanceChoices() {
+        const field = this.page.locator(`xpath=${L.invoiceAdvanceField}`).first();
+        if (!await field.waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false)) {
+            console.log('[ADV] invoice has no Advance field');
+            return '';
+        }
+        await field.scrollIntoViewIfNeeded();
+        await field.click({ force: true });
+        const dialog = this.page.locator(`xpath=${L.invoiceAdvanceDialog}`).first();
+        if (!await dialog.waitFor({ state: 'visible', timeout: 30000 }).then(() => true, () => false)) return '';
+        await this.page.waitForTimeout(3000);
+        const text = (await dialog.innerText()).replace(/\s*\n\s*/g, ' | ');
+        await this.page.keyboard.press('Escape');
+        console.log(`[ADV] Select Advances offers → ${text}`);
+        return text;
+    }
+
+    /** Create Advance drawer: set the Currency picker (e.g. "USD"). */
+    async setAdvanceCurrency(currency) {
+        await this._selectAcById('Currency', currency, { exact: false });
+    }
+
     async selectInvoiceAdvance(code) {
         const field = this.page.locator(`xpath=${L.invoiceAdvanceField}`).first();
         await field.scrollIntoViewIfNeeded();

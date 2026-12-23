@@ -7,6 +7,7 @@ import { snapshotFixtures, restoreFixtures } from '../pages/fixtureGuard';
 import fs from 'fs';
 import path from 'path';
 import v3data from '../pages/V3ListingData.json';
+import { fixturePath } from '../pages/fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ONE PO + ONE full-qty GRN, four serial steps (merged 2026-11-24)
@@ -39,7 +40,7 @@ import v3data from '../pages/V3ListingData.json';
 // for long runs.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const DATA_PATH = path.resolve('pages/NSEFoundationData.json');
+const DATA_PATH = fixturePath();
 // Re-read from DISK, never the module import — the import is a snapshot taken
 // before any run wrote to it (that cost a 14-minute run once, see git history).
 const readFixture = () => JSON.parse(fs.readFileSync(DATA_PATH, 'utf-8'));

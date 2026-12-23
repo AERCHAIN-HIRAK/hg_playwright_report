@@ -27,7 +27,7 @@ const REQ = data.modules.requisition;
 
 test.describe('Requisition detail page', () => {
 
-    test.describe.configure({ timeout: 150000 });
+    test.describe.configure({ timeout: 300000 });
 
     /** @type {v3DetailActions} */
     let pr;
@@ -41,7 +41,7 @@ test.describe('Requisition detail page', () => {
 
     test('Award link opens the RFX award page @Requisition @Links @S49', async ({ page }) => {
         const code = await pr.openFirstTransactionFromListing(data.baseUrl);
-        const links = await pr.getBlueLinkTexts();
+        const links = await pr.waitForBlueLinkTexts(/^Awards$/);
         test.skip(!links.includes('Awards'), `${code} is not award-sourced (links: ${links.join(', ')})`);
 
         const popup = await pr.clickBlueLinkExpectingNewTab('Awards');
@@ -52,7 +52,8 @@ test.describe('Requisition detail page', () => {
 
     test('CXO link opens the CXO @Requisition @Links @S52', async ({ page }) => {
         const code = await pr.openFirstTransactionFromListing(data.baseUrl);
-        const links = await pr.getBlueLinkTexts();
+        const links = await pr.waitForBlueLinkTexts(/^CXO-/);
+        console.log(`[S52] ${code} links: ${JSON.stringify(links)}`);
         const cxoLink = links.find(t => /^CXO-/.test(t));
         test.skip(!cxoLink, `${code} exposes no CXO link (links: ${links.join(', ')})`);
 

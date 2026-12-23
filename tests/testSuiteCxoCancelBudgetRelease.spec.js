@@ -5,6 +5,7 @@ import data from '../pages/NSEFoundationData.json';
 import { snapshotFixtures, restoreFixtures } from '../pages/fixtureGuard';
 import fs from 'fs';
 import path from 'path';
+import { fixturePath } from '../pages/fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // A cancelled CXO gives its budget back — sheet scenario 149
@@ -42,7 +43,7 @@ import path from 'path';
 
 const BUDGET_URL = process.env.S149_BUDGET_URL
     || 'https://nse-capp-uat.aerchain.io/budgets/369';
-const DATA_PATH = path.resolve('pages/NSEFoundationData.json');
+const DATA_PATH = fixturePath();
 
 let dataSnapshot = null;
 

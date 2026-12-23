@@ -25,3 +25,4 @@ qa-bot/runs/**/*.png
 
 # macOS Finder metadata
 .DS_Store
+.worker-data/

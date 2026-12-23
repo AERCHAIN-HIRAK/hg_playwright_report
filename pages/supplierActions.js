@@ -675,6 +675,10 @@ export class supplierActions {
 
     /** A plausible value for a text field, chosen from its label. */
     _onboardingTextValue(label) {
+        // Per-test overrides (EC-150 feeds KYC-failing PAN/GST/bank values).
+        for (const o of (this.onboardingOverrides || [])) {
+            if (o.re.test(label)) return o.value;
+        }
         const l = label.toLowerCase();
         if (/email/.test(l))                        return `hgauto${Date.now().toString().slice(-6)}@mail.com`;
         if (/isd|country code/.test(l))             return '91';
@@ -1014,5 +1018,47 @@ export class supplierActions {
             else failed.push(f.label);
         }
         return { filled, failed, fields: await this.listAttachmentFields(base) };
+    }
+
+    // ── Edge cases (sheet 2026-12-08) ────────────────────────────────────────
+
+    /** Abort every write to the supplier APIs except the duplicate/validation
+     *  checks, so a test can press Submit with no risk of creating a supplier.
+     *  Returns the list the aborted writes are recorded in. */
+    async guardSupplierWrites() {
+        const aborted = [];
+        await this.page.route('**/*', route => {
+            const r = route.request();
+            const write = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(r.method());
+            if (write && /\/api\/capp\/suppliers/.test(r.url()) && !/check-|validat|search|filter|list/i.test(r.url())) {
+                aborted.push(`${r.method()} ${r.url()}`);
+                return route.abort();
+            }
+            return route.continue();
+        });
+        return aborted;
+    }
+
+    /** Create form: Name + mandatory fields with a chosen user email; Submit.
+     *  Returns the text of any "Possible duplicate vendor" dialog ('' if none)
+     *  and presses its Cancel. */
+    async submitCreateExpectingDuplicateWarning({ name, email }) {
+        await this.openListing();
+        await this.openCreateForm();
+        await this.fillText('Name', name);
+        await this.pickAutocomplete('Payment Spoc', 'Hirak');
+        await this.fillText('Alternate Supplier Name', 'NA');
+        await this.pickAutocomplete('NDA required?');
+        await this.addUserDetailsRow({ name: 'HG Dup Check User', email, phone: '9876543210' });
+        await this.page.getByRole('button', { name: 'Submit', exact: true }).first().click();
+        const dialog = this.page.locator('[role="dialog"]').filter({ hasText: /duplicate/i }).first();
+        const shown = await dialog.waitFor({ state: 'visible', timeout: 30000 }).then(() => true, () => false);
+        const text = shown ? (await dialog.innerText()).replace(/\s+/g, ' ').trim() : '';
+        console.log(`[SUPPLIER] duplicate check for "${name}" / ${email} → "${text}"`);
+        if (shown) {
+            await dialog.locator('xpath=.//button[normalize-space(.)="Cancel"]').first().click();
+            await dialog.waitFor({ state: 'hidden', timeout: 120000 }).catch(() => {});
+        }
+        return text;
     }
 }

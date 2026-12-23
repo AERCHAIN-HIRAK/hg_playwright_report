@@ -4,6 +4,7 @@ import { SupplierPortal_Locators as S } from './SupplierPortalLocators';
 import fs from 'fs';
 import ExcelJS from 'exceljs';
 import path from 'path';
+import { fixturePath, nextInvoiceNumber } from './fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SupplierPortalActions
@@ -35,7 +36,7 @@ export class SupplierPortalActions {
 
     // ── Data helpers (read fresh from disk each time) ───────────────────────────
     _data() {
-        return JSON.parse(fs.readFileSync(path.resolve('pages/NSEFoundationData.json'), 'utf-8'));
+        return JSON.parse(fs.readFileSync(fixturePath(), 'utf-8'));
     }
     getSupplierConfig() {
         return this._data().supplierPortal;
@@ -472,19 +473,40 @@ export class SupplierPortalActions {
         await this.page.waitForURL(/\/invoices\/new/, { timeout: 120000 });
         await this.page.waitForTimeout(1500);
 
-        // ── Fill the required form fields ──
-        const invoiceNumber = this._nextInvoiceNumber();
+        // ── Upload FIRST: extraction overwrites Invoice Number and Invoice Date
+        // with the PDF's own values (an old number → duplicate refusal, S58;
+        // a July date → "older than 45 days", S143 — 2026-12-21). ──
         const num = this.page.locator(`xpath=${S.invoiceNumberInput}`).first();
         await num.waitFor({ state: 'visible', timeout: 120000 });
-        await num.fill(invoiceNumber);
-        await this._pickTodayInvoiceDate();
-        await this._selectInvoiceNo(S.invoicePeriodBasedField, 'Period based Invoicing');
-        await this._selectInvoiceNo(S.invoiceExtraBillingField, 'Extra billing');
         await this.page.locator(S.invoiceUploadInput).first()
             .setInputFiles(path.resolve(data.invoice.documentPath));
         await this.page.waitForTimeout(3000); // let the document upload register
         // Form is already open here; just answer an "Extraction Failed" with Retry.
         await waitForInvoiceExtraction(this.page, { tag: 'SAPP Invoice' });
+        // Extraction lands asynchronously and can arrive well after the 15s quiet
+        // window above on slow UAT (2026-12-21: our number was overwritten by the
+        // PDF's "GJ8027900443" after we filled it). Wait until it has written the
+        // Invoice Number before filling over it.
+        const extractedBy = Date.now() + 5 * 60000;
+        let extracted = '';
+        while (Date.now() < extractedBy) {
+            extracted = (await num.inputValue().catch(() => '')).trim();
+            if (extracted) break;
+            await this.page.waitForTimeout(2000);
+        }
+        console.log(`[SAPP Invoice] extraction filled Invoice Number = "${extracted || '(nothing in 5 min)'}"`);
+        await this.page.waitForTimeout(3000);
+
+        // ── Then fill the required form fields over whatever was extracted ──
+        const invoiceNumber = this._nextInvoiceNumber();
+        await num.fill(invoiceNumber);
+        await this._pickTodayInvoiceDate();
+        await this._selectInvoiceNo(S.invoicePeriodBasedField, 'Period based Invoicing');
+        await this._selectInvoiceNo(S.invoiceExtraBillingField, 'Extra billing');
+        await this.page.waitForTimeout(5000); // anything late would overwrite now
+        const gotNum = (await num.inputValue().catch(() => '')).trim();
+        if (gotNum !== invoiceNumber) throw new Error(
+            `[SAPP Invoice] Invoice Number holds "${gotNum}" after filling "${invoiceNumber}"`);
         console.log(`[SAPP Invoice] Filled form (Invoice Number=${invoiceNumber}, date=today, Period/Extra=No, document uploaded)`);
 
         if (beforeSubmit) {
@@ -519,6 +541,16 @@ export class SupplierPortalActions {
             await this.page.waitForTimeout(2000);
         }
         if (validationsShown) {
+            // A DISABLED Proceed is the app's refusal (e.g. failed duplicate
+            // validation) — say what the popup says instead of timing out on it
+            // (S58, 2026-12-18: 2 min on a disabled button, no reason logged).
+            await this.page.waitForTimeout(1500);
+            if (await validationsProceed.isDisabled().catch(() => false)) {
+                const txt = await this.page.locator('xpath=//div[@role="dialog"]').last().innerText().catch(() => '');
+                await this.takeScreenshot('sapp_validations_blocked').catch(() => {});
+                throw new Error('[SAPP Invoice] Validations popup BLOCKS the invoice (Proceed disabled): '
+                    + JSON.stringify(txt.replace(/\s+/g, ' ').slice(0, 400)));
+            }
             await validationsProceed.click();
             console.log('[SAPP Invoice] Validations popup → Proceed');
         }
@@ -531,6 +563,25 @@ export class SupplierPortalActions {
         // until the dialog actually detaches, logging what it still says, then give
         // the create POST a realistic budget.
         const approversSubmit = this.page.locator(`xpath=${S.dialogSubmitBtn}`).last();
+        // Record write requests + toasts from here, so a refused create (a 4xx
+        // with the reason only in a short-lived toast — as with intakes) is
+        // reported with its reason rather than as a 2-min waitForURL timeout.
+        const writes = [];
+        const onDone = async (r) => {
+            if (r.method() === 'GET') return;
+            const resp = await r.response().catch(() => null);
+            if (resp && resp.status() >= 400) {
+                writes.push(`${r.method()} ${r.url().replace(/^https?:\/\/[^/]+/, '')} → ${resp.status()}: `
+                    + (await resp.text().catch(() => '')).slice(0, 400));
+            }
+        };
+        this.page.on('requestfinished', onDone);
+        const toasts = [];
+        const toastPoll = setInterval(async () => {
+            const t = await this.page.locator('[data-sonner-toast], [role="alert"], [role="status"]')
+                .allInnerTexts().catch(() => []);
+            for (const x of t.map(v => v.trim()).filter(Boolean)) if (!toasts.includes(x)) toasts.push(x);
+        }, 500);
         for (let i = 0; i < 4; i++) {
             const shown = await approversSubmit
                 .waitFor({ state: 'visible', timeout: i === 0 ? 15000 : 3000 }).then(() => true, () => false);
@@ -549,7 +600,15 @@ export class SupplierPortalActions {
             console.log('[SAPP Invoice] dialog still open: '
                 + JSON.stringify(txt.replace(/\s+/g, ' ').slice(0, 160)));
         }
-        await this.page.waitForURL(/\/invoices\/\d+$/, { timeout: 120000 });
+        try {
+            await this.page.waitForURL(/\/invoices\/\d+$/, { timeout: 120000 });
+        } catch (e) {
+            console.log(`[SAPP Invoice] NOT created. Refused writes: ${JSON.stringify(writes)} | toasts seen: ${JSON.stringify(toasts)}`);
+            throw e;
+        } finally {
+            clearInterval(toastPoll);
+            this.page.off('requestfinished', onDone);
+        }
         await this.page.waitForTimeout(3000);
         console.log(`[SAPP Invoice] Invoice created → ${this.page.url()}`);
 
@@ -560,17 +619,8 @@ export class SupplierPortalActions {
 
     // Bump the persisted invoice number by 1 (the app rejects duplicates) and save.
     _nextInvoiceNumber() {
-        const dataPath = path.resolve('pages/NSEFoundationData.json');
-        const current = JSON.parse(fs.readFileSync(dataPath, 'utf-8'));
-        current.invoice = current.invoice || {};
-        const prev = current.invoice.invoiceNumber || 'INV-AUTO-000';
-        const m = prev.match(/^(.*?)(\d+)$/);
-        const next = m
-            ? m[1] + String(parseInt(m[2], 10) + 1).padStart(m[2].length, '0')
-            : `${prev}-1`;
-        current.invoice.invoiceNumber = next;
-        fs.writeFileSync(dataPath, JSON.stringify(current, null, 4), 'utf-8');
-        console.log(`[SAPP Invoice] Invoice number bumped: ${prev} → ${next}`);
+        const next = nextInvoiceNumber(fixturePath());
+        console.log(`[SAPP Invoice] Invoice number minted: ${next}`);
         return next;
     }
 
@@ -709,15 +759,46 @@ export class SupplierPortalActions {
     async _pickTodayInvoiceDate() {
         // The day the SERVER calls today (UTC) - see serverToday(). Its
         // "future dated" check refuses IST-today between 00:00 and 05:30 IST.
-        const dd = serverToday().slice(8, 10).padStart(3, '0'); // react-datepicker day class is 3-digit
+        const today = serverToday();                       // YYYY-MM-DD
+        const [yy, mm, d] = today.split('-');
+        const want = `${d}/${mm}/${yy}`;
+        const dd = d.padStart(3, '0'); // react-datepicker day class is 3-digit
         const input = this.page.locator(S.invoiceDateInput).first();
         await input.scrollIntoViewIfNeeded();
-        await input.click({ force: true });
-        await this.page.locator('.react-datepicker').last().waitFor({ state: 'visible', timeout: 120000 });
-        await this.page.locator(`.react-datepicker__day--${dd}:not(.react-datepicker__day--outside-month)`)
-            .last().click();
-        await this.page.waitForTimeout(600);
-        console.log(`[SAPP Invoice] Invoice Date set to today (${input ? await input.inputValue() : ''})`);
+        const read = async () => (await input.inputValue().catch(() => '')).trim();
+
+        // Document extraction pre-fills the PDF's date (July 2026), and the picker
+        // opens on the field's CURRENT month - so clicking today's day number
+        // landed on 21 July ("older than 45 days", 2026-12-21). Clear the field
+        // first so the picker opens on today's month.
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            await input.click({ force: true });
+            await input.press('ControlOrMeta+a').catch(() => {});
+            await input.press('Backspace').catch(() => {});
+            await this.page.waitForTimeout(500);
+            if (attempt < 3) {
+                // Pick from the (now today-month) calendar.
+                await this.page.keyboard.press('Escape').catch(() => {});
+                await input.click({ force: true });
+                const cal = this.page.locator('.react-datepicker').last();
+                await cal.waitFor({ state: 'visible', timeout: 120000 });
+                await this.page.locator(`.react-datepicker__day--${dd}.react-datepicker__day--today, `
+                    + `.react-datepicker__day--${dd}:not(.react-datepicker__day--outside-month)`).first().click();
+            } else {
+                // Last resort: type it.
+                await input.pressSequentially(want, { delay: 50 });
+                await input.press('Enter').catch(() => {});
+            }
+            await this.page.waitForTimeout(800);
+            const got = await read();
+            console.log(`[SAPP Invoice] Invoice Date attempt ${attempt} → "${got}"`);
+            if (got === want) {
+                await this.page.keyboard.press('Escape').catch(() => {});
+                console.log(`[SAPP Invoice] Invoice Date set to today (${got})`);
+                return;
+            }
+        }
+        throw new Error(`[SAPP Invoice] Invoice Date holds "${await read()}", expected today "${want}"`);
     }
 
     // MUI Autocomplete: click the field, then pick the "No" option.
@@ -743,7 +824,7 @@ export class SupplierPortalActions {
         const bodyText = (await this.page.locator('body').textContent()) ?? '';
         const code = (bodyText.match(/Invoice-[A-Z0-9\-]*\d+/i) || [])[0]?.trim() || null;
 
-        const dataPath = path.resolve('pages/NSEFoundationData.json');
+        const dataPath = fixturePath();
         const current = JSON.parse(fs.readFileSync(dataPath, 'utf-8'));
         // Derive the CAPP base from an existing capp reference (avoids hardcoding).
         const cappBase = (current.savedPurchaseOrder?.url || 'https://nse-capp-uat.aerchain.io')

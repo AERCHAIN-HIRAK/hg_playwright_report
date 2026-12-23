@@ -50,6 +50,8 @@ test.describe('Intake — create via Bulk Upload', () => {
         const a = new NSEFoundationActions(page);
         await page.setViewportSize({ width: 1800, height: 950 });
         await a.openApp(data);
+        // Own CXO every run — a CXO already used by an intake is never reused (QA, 2026-12-15).
+        await a.createFreshReleasedCxo(data, 'S10');
 
         // ── Intake create page, header fields only ──────────────────────────
         await a.clickIntakeTab();

@@ -74,9 +74,19 @@ export class advanceActions {
 
         // The empty state renders as a single row reading "No data".
         const real = rows.filter(r => r.length > 1 && !/^no data$/i.test((r[0] || '')));
+        // Columns by HEADER, not position: a "UTR Number" column appeared before
+        // "Paid Amount" (seen 2026-12-16), and the fixed r[2] then summed the UTR
+        // (1797344404204) as the paid amount.
+        const col = (re, fallback) => {
+            const i = headers.findIndex(h => re.test(h));
+            return i >= 0 ? i : fallback;
+        };
+        const iCode = col(/^code$/i, 0);
+        const iType = col(/type/i, 1);
+        const iPaid = col(/paid amount|^amount$/i, headers.length - 1);
         const out = real.map(r => ({
-            code: r[0] || '', type: r[1] || '', paidText: r[2] || '',
-            paid: advanceActions.amount(r[2]),
+            code: r[iCode] || '', type: r[iType] || '', paidText: r[iPaid] || '',
+            paid: advanceActions.amount(r[iPaid]),
         }));
         console.log(`[ADV] advance ${id} payments (${headers.join('/')}): ` +
             (out.map(p => `${p.code} ${p.type} ${p.paidText}`).join(' · ') || 'none'));

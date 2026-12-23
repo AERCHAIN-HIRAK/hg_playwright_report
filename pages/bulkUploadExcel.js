@@ -34,7 +34,10 @@ export const INTAKE_SHEET = 'Item Details';
 export const INTAKE_BULK_ROW = {
     A: 'Manpower (T&M)',              // Item Name *  (must match the product master)
     B: 'Automation Description',      // Description
-    C: 100,                           // Qty *
+    C: 1,                             // Qty * — 100 rows × 1 × ₹2,000 = ₹2,00,000,
+                                      // exactly the CXO value. An intake above its
+                                      // CXO is refused ("CXO … amount is consumed");
+                                      // qty 100 made it ₹2 crore (2026-12-18).
     D: 'NOS',                         // Unit Of Measurement * (one of the 51 listed)
     E: 'Mumbai - Exchange Plaza BKC', // DeliveryAddress *
     F: 'Mumbai - Exchange Plaza BKC', // BillingAddress *

@@ -24,4 +24,11 @@ setup('NSEF login and save session', async ({ page }) => {
     await page.waitForTimeout(1500);
 
     await page.context().storageState({ path: 'auth.nsef.json' });
+
+    // HG HF Test 001 (id 30485) is blocked and unblocked by
+    // testSuiteSupplierBlock. If a run died in between, unblock it here — before
+    // any invoice or auction suite, which rely on that supplier — so one crash
+    // cannot fail a whole run.
+    await a.openApp(data);
+    await a.ensureSupplierUnblocked(30485);
 });

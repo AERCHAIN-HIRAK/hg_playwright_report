@@ -1,6 +1,9 @@
 import 'dotenv/config';
 import { defineConfig } from '@playwright/test';
 
+// Workers inherit this, so pages/fixturePath.js knows whether to isolate.
+process.env.PW_WORKERS = process.env.PW_WORKERS ?? '4';
+
 export default defineConfig({
 
   testDir: './tests',
@@ -16,11 +19,11 @@ export default defineConfig({
   ['json', { outputFile: `run-archive/results-${new Date().toISOString().replace(/[:.]/g, '-')}.json` }],
   ],
 
-  // ONE worker unless told otherwise. Without this Playwright defaults to half
-  // the CPU cores (5 here) as soon as several files run, and the suites then
-  // race on the shared pages/NSEFoundationData.json (saved records + the
-  // invoice counter). Parallel runs need per-worker data first.
-  workers: Number(process.env.PW_WORKERS ?? 1),
+  // FOUR workers unless told otherwise (user decision 2026-12-18: 1 worker is
+  // too slow). Parallel runs are safe because each worker reads and writes its
+  // own copy of the saved-record fixture and the invoice counter is locked —
+  // see pages/fixturePath.js. PW_WORKERS=1 goes back to the single shared file.
+  workers: Number(process.env.PW_WORKERS ?? 4),
 
   // One automatic retry by default. A test that fails then passes is reported
   // as FLAKY, separate from FAILED (failed twice), so a single full run tells
@@ -84,7 +87,7 @@ export default defineConfig({
     {
       name: 'tests',
       // Exclude the NSE Foundation + Supplier specs — they have their own login
-      testMatch: /testSuite(?!NSEFhappyPATHS|CxoInvoice|NsefCXOtest|IntakeNegative|IntakeListing|NSETracksHotfixes|RFXtests|SupplierPortal|allmodulesrejectedit|InvoiceDisputed|ModuleListings|CrossModuleDocs|Requisition|ActivityTimeline|RFXAnalysis|SaveEditSubmit|Dashboard|SupplierOnboarding|PurchaseOrder|InvoiceAckRules|CxoClone|QaClarified|Reports|AuctionFlow|AllReports|ShortClose|DoubleSubmit|RfxEvaluation|InvoiceVendorRpt|PrEdit|PrcView|SupplierIfsc|GrnCancel|InvoiceMsme|PoAmendBudget|RfxCollab|InvoiceCancel|AdvancePayments|Attachments|InvoiceCancelGrn|AwardJustification|InvoiceRefValidation|RejectedNotPending|CxoRevertPartialBudget|IntakePartialRfxReuse|CxoTwoIntakePayments|AwardCancelReaward|IntakeBulkUpload|IntakeOverQtyRfx|IntakeDoubleTabRfx|AwardAttachmentCarry|PoRejectEditPrc|PrCloneBudget|ShortCloseBudget|InvoiceTaxQtyWorkflow|InvoicePartialQtyMatching|InvoiceDuplicateRefCrossPortal|SupplierEditAccess|PoCancelPrcReconvert|CxoCancelBudgetRelease|IntakeTwoAddressRfx|SummaryCarryForward).*\.spec\.js/,
+      testMatch: /testSuite(?!NSEFhappyPATHS|CxoInvoice|NsefCXOtest|IntakeNegative|IntakeListing|NSETracksHotfixes|RFXtests|SupplierPortal|allmodulesrejectedit|InvoiceDisputed|ModuleListings|CrossModuleDocs|Requisition|ActivityTimeline|RFXAnalysis|SaveEditSubmit|Dashboard|SupplierOnboarding|PurchaseOrder|InvoiceAckRules|CxoClone|QaClarified|Reports|AuctionFlow|AllReports|ShortClose|DoubleSubmit|RfxEvaluation|InvoiceVendorRpt|PrEdit|PrcView|SupplierIfsc|GrnCancel|InvoiceMsme|PoAmendBudget|RfxCollab|InvoiceCancel|AdvancePayments|Attachments|InvoiceCancelGrn|AwardJustification|InvoiceRefValidation|RejectedNotPending|CxoRevertPartialBudget|IntakePartialRfxReuse|CxoTwoIntakePayments|AwardCancelReaward|IntakeBulkUpload|IntakeOverQtyRfx|IntakeDoubleTabRfx|AwardAttachmentCarry|PoRejectEditPrc|PrCloneBudget|ShortCloseBudget|InvoiceTaxQtyWorkflow|InvoicePartialQtyMatching|InvoiceDuplicateRefCrossPortal|SupplierEditAccess|PoCancelPrcReconvert|CxoCancelBudgetRelease|IntakeTwoAddressRfx|SummaryCarryForward|PaymentEdgeCases|AdvanceEdgeCases|CxoEdgeCases|SupplierBlock|IntakeAmendAfterRfx|IntakeOverCxoValue|IntakeCxoState|PoGrnEdgeCases|PoInwardMatching|CreditNote|SupplierEdgeCases|RfxTwoAddressAward).*\.spec\.js/,
       use: {
         storageState: 'auth.json',
       },
@@ -98,7 +101,7 @@ export default defineConfig({
 
     {
       name: 'nsef-tests',
-      testMatch: /testSuite(NSEFhappyPATHS|CxoInvoice|NsefCXOtest|IntakeNegative|IntakeListing|NSETracksHotfixes|RFXtests|allmodulesrejectedit|InvoiceDisputed|ModuleListings|CrossModuleDocs|Requisition|ActivityTimeline|RFXAnalysis|SaveEditSubmit|Dashboard|SupplierOnboarding|PurchaseOrder|InvoiceAckRules|CxoClone|QaClarified|Reports|AuctionFlow|AllReports|ShortClose|DoubleSubmit|RfxEvaluation|InvoiceVendorRpt|PrEdit|PrcView|SupplierIfsc|GrnCancel|InvoiceMsme|PoAmendBudget|RfxCollab|InvoiceCancel|AdvancePayments|Attachments|InvoiceCancelGrn|AwardJustification|InvoiceRefValidation|RejectedNotPending|CxoRevertPartialBudget|IntakePartialRfxReuse|CxoTwoIntakePayments|AwardCancelReaward|IntakeBulkUpload|IntakeOverQtyRfx|IntakeDoubleTabRfx|AwardAttachmentCarry|PoRejectEditPrc|PrCloneBudget|ShortCloseBudget|InvoicePartialQtyMatching|SupplierEditAccess|PoCancelPrcReconvert|CxoCancelBudgetRelease|IntakeTwoAddressRfx|SummaryCarryForward)\.spec\.js/,
+      testMatch: /testSuite(NSEFhappyPATHS|CxoInvoice|NsefCXOtest|IntakeNegative|IntakeListing|NSETracksHotfixes|RFXtests|allmodulesrejectedit|InvoiceDisputed|ModuleListings|CrossModuleDocs|Requisition|ActivityTimeline|RFXAnalysis|SaveEditSubmit|Dashboard|SupplierOnboarding|PurchaseOrder|InvoiceAckRules|CxoClone|QaClarified|Reports|AuctionFlow|AllReports|ShortClose|DoubleSubmit|RfxEvaluation|InvoiceVendorRpt|PrEdit|PrcView|SupplierIfsc|GrnCancel|InvoiceMsme|PoAmendBudget|RfxCollab|InvoiceCancel|AdvancePayments|Attachments|InvoiceCancelGrn|AwardJustification|InvoiceRefValidation|RejectedNotPending|CxoRevertPartialBudget|IntakePartialRfxReuse|CxoTwoIntakePayments|AwardCancelReaward|IntakeBulkUpload|IntakeOverQtyRfx|IntakeDoubleTabRfx|AwardAttachmentCarry|PoRejectEditPrc|PrCloneBudget|ShortCloseBudget|InvoicePartialQtyMatching|SupplierEditAccess|PoCancelPrcReconvert|CxoCancelBudgetRelease|IntakeTwoAddressRfx|SummaryCarryForward|PaymentEdgeCases|AdvanceEdgeCases|CxoEdgeCases|SupplierBlock|IntakeAmendAfterRfx|IntakeOverCxoValue|IntakeCxoState|PoGrnEdgeCases|PoInwardMatching|CreditNote|SupplierEdgeCases|RfxTwoAddressAward)\.spec\.js/,
       // Reuse the one-time NSEF login captured by nsef-setup.
       use: {
         storageState: 'auth.nsef.json',

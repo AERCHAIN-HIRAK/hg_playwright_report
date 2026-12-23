@@ -5,6 +5,7 @@ import data from '../pages/NSEFoundationData.json';
 import { snapshotFixtures, restoreFixtures } from '../pages/fixtureGuard';
 import fs from 'fs';
 import path from 'path';
+import { fixturePath, WORKER_DATA_DIR } from '../pages/fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Two Intake-to-Payment flows on ONE CXO — sheet scenario 1
@@ -62,7 +63,7 @@ import path from 'path';
 // concurrent run get as far as it did.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const SHARED_FIXTURE = path.resolve('pages/NSEFoundationData.json');
+const SHARED_FIXTURE = fixturePath();
 
 // ── Re-run just one leg, against a CXO that already exists ───────────────────
 // Chain A takes ~20 minutes. Re-running it to get at chain B costs that every
@@ -172,7 +173,10 @@ function makeChainFixture(tag, savedCxo, invoiceSeed) {
     // response_body_reference. Applying the seed after the resume block sent
     // INV-AUTO-16225 for an invoice numbered INV-AUTO-15226 on 2026-09-10.
     if (RESUME_INVOICE?.number) cfg.invoice.invoiceNumber = RESUME_INVOICE.number;
-    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', `nsef-s1-${tag}-`));
+    // Under .worker-data so other workers' listing pickers see these chains'
+    // records as in use (recordsInUseElsewhere).
+    fs.mkdirSync(WORKER_DATA_DIR, { recursive: true });
+    const dir = fs.mkdtempSync(path.join(WORKER_DATA_DIR, `nsef-s1-${tag}-`));
     const file = path.join(dir, 'NSEFoundationData.json');
     fs.writeFileSync(file, JSON.stringify(cfg, null, 4), 'utf-8');
     console.log(`[S1:${tag}] fixture copy ${file} (invoice seed ${cfg.invoice.invoiceNumber})`);

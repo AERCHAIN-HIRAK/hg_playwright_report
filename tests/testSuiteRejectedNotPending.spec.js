@@ -5,6 +5,7 @@ import data from '../pages/NSEFoundationData.json';
 import { snapshotFixtures, restoreFixtures } from '../pages/fixtureGuard';
 import fs from 'fs';
 import path from 'path';
+import { fixturePath } from '../pages/fixturePath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // A REJECTED transaction must leave the approver's queue — sheet scenario 131
@@ -48,7 +49,7 @@ import path from 'path';
 
 const V4 = 'https://nse-capp-v4-uat.aerchain.io';
 const V3 = 'https://nse-capp-uat.aerchain.io';
-const DATA_PATH = path.resolve('pages/NSEFoundationData.json');
+const DATA_PATH = fixturePath();
 const fresh = () => JSON.parse(fs.readFileSync(DATA_PATH, 'utf-8'));
 
 let dataSnapshot = null;

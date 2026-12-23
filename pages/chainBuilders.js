@@ -119,8 +119,11 @@ export async function buildRfxToForeclose(a, data = defaultData,
 // needs the PRC/PO the full chain goes on to build.
 //
 // Leaves savedRequisition pointing at the PR and the browser on the PR page.
-export async function buildAwardToPrSubmitted(a, data = defaultData) {
-    // Award → auto PR.
+export async function buildAwardToPrSubmitted(a, data = defaultData,
+    { inwardRequired = 'Yes', matching = 'quantity', skipAward = false } = {}) {
+    // Award → auto PR. skipAward: the caller has already awarded (EC093 awards
+    // every row) and saved the PR code; start at the PR edit.
+    if (!skipAward) {
     await a.clickAnalysisTab();
     await a.clickAwardButton();
     await a.fillAllocatedQuantity();
@@ -130,6 +133,7 @@ export async function buildAwardToPrSubmitted(a, data = defaultData) {
     await a.clickAwardBackArrow();
     await a.waitForRequisitionCode();
     await a.openRequisitionAndSaveCode();
+    }
 
     // PR edit → submit.
     await a.openSavedRequisition(data);
@@ -137,20 +141,23 @@ export async function buildAwardToPrSubmitted(a, data = defaultData) {
     await a.fillPrEffectiveFromDate();
     await a.fillPrEffectiveToDate(data);
     await a.selectPrPurchaseType(data);
-    await a.selectPrInwardRequiredYes();
-    await a.selectPrInwardMatchingQuantity();
+    if (inwardRequired === 'No') await a.selectPrInwardRequiredNo();
+    else await a.selectPrInwardRequiredYes();
+    if (matching === 'value') await a.selectPrInwardMatchingValue();
+    else await a.selectPrInwardMatchingQuantity();
     await a.submitPr();
     await a.assertPrSubmitted();
     return await a.saveRequisitionCode();
 }
 
 export async function buildToPoViaCapp(a, data = defaultData,
-    { approvePo = true, ...rfxOpts } = {}) {
+    { approvePo = true, inwardRequired = 'Yes', matching = 'quantity', ...rfxOpts } = {}) {
     // CXO → Intake → RFX → quote → foreclose.
     await buildRfxToForeclose(a, data, rfxOpts);
 
-    // Award → auto PR → PR edit → submit.
-    await buildAwardToPrSubmitted(a, data);
+    // Award → auto PR → PR edit → submit. Inward Required / Matching are chosen
+    // here, at PR edit (user, 2026-12-09); the defaults are what every chain used.
+    await buildAwardToPrSubmitted(a, data, { inwardRequired, matching });
 
     // The submitted PR auto-processes into a PRC and then a PO.
     // "Processed" is TRANSIENT — a fast backend hop to Completed between polls

@@ -56,6 +56,8 @@ export async function waitUntil(page, iso, extraMs = 0, label = '') {
 export async function buildConvertedAuction({ page, a, x, data, st, rfxSuppliers, restrict = [], quoters, tag }) {
     let rfxUrl = st.read().rfxUrl;
     if (!rfxUrl) {
+        // Own CXO every build — a CXO already used by an intake is never reused (QA, 2026-12-15).
+        await a.createFreshReleasedCxo(data, tag || 'AUC');
         await a.clickIntakeTab();
         await a.clickCreateIntake();
         await a.assertIntakeCreatePage();
@@ -106,9 +108,9 @@ export async function buildConvertedAuction({ page, a, x, data, st, rfxSuppliers
         await a.clickSendForSourcing();
         await a.expandSourcingSections();
         await a.selectSourcingPaymentTerms();
-        await a.fillSourcingCommercialBidDueDate(data);
-        await a.fillSourcingTechnicalBidDueDate(data);
-        await a.fillSourcingExpectedDeliveryDate(data);
+        await a.fillSourcingCommercialBidDueDate(data, { sameYear: true });   // auctions: test-execution dates
+        await a.fillSourcingTechnicalBidDueDate(data, { sameYear: true });   // auctions: test-execution dates
+        await a.fillSourcingExpectedDeliveryDate(data, { sameYear: true });   // auctions: test-execution dates
         for (const k of rfxSuppliers) await a.addSourcingSupplierNamed(S[k]);
         await a.submitSourcingEvent();
         await a.saveSourcingEventCode();

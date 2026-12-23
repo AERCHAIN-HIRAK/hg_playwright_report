@@ -29,10 +29,16 @@ import { buildToPoViaCapp } from '../pages/chainBuilders';
 // on a miss to aid discovery — expect a live-DOM tightening pass.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Original line-item qty in the data is 100. CXO/Intake just "change" the qty
-// (→ 200); RFX/PR/PO must "lower/decrease" it (→ 50) because the downstream
+// Original line-item qty in the data is 100. The CXO just "changes" the qty
+// (→ 200); the Intake must stay within its CXO's value, so it is lowered
+// (→ 70); RFX/PR/PO must "lower/decrease" it (→ 50) because the downstream
 // checks (RFX re-awardable, PRC re-opens) depend on a genuine decrease.
-const CHANGE_QTY = '200'; // CXO & Intake — change quantity
+const CHANGE_QTY = '200'; // CXO — change quantity
+// Intake edit must LOWER the qty (100 → 70). It was sharing CHANGE_QTY = '200',
+// which RAISED the intake to ₹4,00,000 on a ₹2,00,000 CXO — correctly refused
+// with "CXO … amount is consumed" (2026-12-18). QA lowered 100 → 70 on the same
+// intake (3322) by hand and it submitted.
+const INTAKE_CHANGE_QTY = '70';
 const LOWER_QTY = '50';   // RFX, Requisition, PO — decrease quantity
 
 // The Invoice RESUME helpers (start mid-chain from saved records) live in
@@ -106,7 +112,7 @@ test.describe('All-modules reject → edit → resubmit', () => {
         const before = await a.snapshotWorkflowCount();
 
         // More → Edit → lower qty, append " reject edit" to title → resubmit.
-        await a.editAndResubmitRejectedIntake(data, CHANGE_QTY);
+        await a.editAndResubmitRejectedIntake(data, INTAKE_CHANGE_QTY);
         await a.takeScreenshot('re_intake_resubmitted');
 
         await a.assertNewWorkflowTriggered(before);

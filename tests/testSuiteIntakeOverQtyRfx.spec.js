@@ -53,18 +53,11 @@ test.describe('Intake → RFX — quantity above the intake', () => {
         await page.setViewportSize({ width: 1800, height: 950 });
         await a.openApp(data);
 
-        // ── Reuse the stored CXO — do NOT create one ────────────────────────
-        // Per QA (2026-09-11). This scenario never submits the RFX, and CXO
-        // budget is consumed at PR SUBMIT, not at intake release — so one stored
-        // CXO serves every run of this test and creating a fresh one each time
-        // cost ~2-3 min and left a junk CXO behind. selectIntakeCXOTransaction
-        // reads the code fresh from disk, and saveCxoCode is never called, so
-        // the fixture is left exactly as found.
-        const cxoCode = a.getSavedCxoCode();
-        expect(cxoCode, 'no stored CXO in NSEFoundationData.json — this scenario reuses one '
-            + 'rather than creating it; run a CXO-creating suite first, or set savedCxo.code')
-            .toBeTruthy();
-        console.log(`[S17] reusing stored CXO ${cxoCode} (none created)`);
+        // ── Own CXO every run ────────────────────────────────────────────────
+        // QA, 2026-12-15 (supersedes the 2026-09-11 "reuse the stored CXO" rule):
+        // a CXO already turned into an intake must never be reused by another
+        // test, so this one creates and releases its own.
+        const cxoCode = await a.createFreshReleasedCxo(data, 'S17');
 
         // ── Intake, ONE line item, qty 100 → Released ───────────────────────
         await a.clickIntakeTab();

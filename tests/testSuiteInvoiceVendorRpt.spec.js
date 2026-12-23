@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { NSEFoundationActions } from '../pages/NSEFoundationActions';
 import data from '../pages/NSEFoundationData.json';
+import { buildToPoViaCapp } from '../pages/chainBuilders';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Vendor Type + RPT flag autopopulation (sheet scenarios 73-80)
@@ -118,12 +119,19 @@ test.describe('Invoice — Vendor Type & RPT flag autopopulation', () => {
 
     test(`${V.poDrivenTemplate}: both flags arrive populated from the PO's supplier `
         + '@Invoice @VendorRpt @S73 @S74 @S77 @S78', async ({ page }) => {
-        test.setTimeout(600000);
+        test.setTimeout(3600000);
 
         const a = new NSEFoundationActions(page);
         await a.openApp(data);
 
-        await a.openSavedPurchaseOrder(data);
+        // Build a fresh PO. Reusing the saved PO failed on 2026-12-18: the saved
+        // PO-NSEFN-26-716 was already fully invoiced, so "Select PO Items" had
+        // nothing to offer and the invoice form never opened. The form needs a PO
+        // with uninvoiced quantity, and only a PO built here is sure to have it.
+        await buildToPoViaCapp(a, data);
+        page = a.page;   // the chain opens the PO in a new tab
+        const poUrl = page.url();
+
         await a.clickPoCreateInvoice();
         await a.submitSelectPoItemsForInvoice();
         await a.confirmInvoiceCreation();
@@ -149,7 +157,7 @@ test.describe('Invoice — Vendor Type & RPT flag autopopulation', () => {
             + `${await a.isNonPoSupplierLocked()}`);
 
         const flags = await a.readVendorRptFlags();
-        console.log(`[VENDORRPT] ${V.poDrivenTemplate} via ${data.savedPurchaseOrder.code}: `
+        console.log(`[VENDORRPT] ${V.poDrivenTemplate} via ${poUrl}: `
             + `Vendor Type="${flags.vendorType}" RPT FLag="${flags.rptFlag}"`);
 
         // Only "populated", NOT equal to data.vendorRpt's IT/N: this route takes

@@ -10,6 +10,12 @@ import fs from 'fs';
 //
 // AUC_RESUME=1 keeps the files, for finishing a run whose live window broke.
 export default function globalSetup() {
+    // Per-worker fixture copies (pages/fixturePath.js) are reseeded from the
+    // committed pages/NSEFoundationData.json every run.
+    if (fs.existsSync('.worker-data')) {
+        fs.rmSync('.worker-data', { recursive: true, force: true });
+        console.log('[globalSetup] cleared .worker-data — each worker reseeds from pages/NSEFoundationData.json');
+    }
     if (process.env.AUC_RESUME === '1') return;
     for (const f of fs.readdirSync('.')) {
         if (/^\.auction-[a-z]-state\.json$/.test(f)) {
