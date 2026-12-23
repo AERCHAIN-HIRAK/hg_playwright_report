@@ -4,6 +4,19 @@ import { defineConfig } from '@playwright/test';
 // Workers inherit this, so pages/fixturePath.js knows whether to isolate.
 process.env.PW_WORKERS = process.env.PW_WORKERS ?? '4';
 
+// testSuiteRfxRepeatedApprover changes a UAT-wide setting that breaks every other
+// RFX approval, so it must never run beside another suite. In a FULL run it is the
+// `teardown` of the login projects: Playwright starts it once every suite that
+// depends on them has finished, passed or failed. When particular files or tests
+// are asked for it is an ordinary project, so it only runs if it was asked for.
+// Decided once, in the main process; workers inherit the answer.
+const NARROWING = /^(-g|--grep|--grep-invert|--project|--last-failed|--only-changed|--shard|--test-list|--no-deps|--ui.*|-G)(=|$)/;
+const testArgs = process.argv.slice(process.argv.indexOf('test') + 1);
+process.env.PW_FULL_RUN = process.env.PW_FULL_RUN ?? (process.argv.includes('test')
+  && !testArgs.some(a => NARROWING.test(a) || /(spec|setup|tests\/|testSuite)/.test(a)) ? '1' : '0');
+const LAST = process.env.PW_FULL_RUN === '1';
+const teardown = LAST ? { teardown: 'rfx-repeated-approver' } : {};
+
 export default defineConfig({
 
   testDir: './tests',
@@ -82,12 +95,13 @@ export default defineConfig({
     {
       name: 'setup',
       testMatch: /auth\.setup\.js/,
+      ...teardown,
     },
 
     {
       name: 'tests',
       // Exclude the NSE Foundation + Supplier specs — they have their own login
-      testMatch: /testSuite(?!NSEFhappyPATHS|CxoInvoice|NsefCXOtest|IntakeNegative|IntakeListing|NSETracksHotfixes|RFXtests|SupplierPortal|allmodulesrejectedit|InvoiceDisputed|ModuleListings|CrossModuleDocs|Requisition|ActivityTimeline|RFXAnalysis|SaveEditSubmit|Dashboard|SupplierOnboarding|PurchaseOrder|InvoiceAckRules|CxoClone|QaClarified|Reports|AuctionFlow|AllReports|ShortClose|DoubleSubmit|RfxEvaluation|InvoiceVendorRpt|PrEdit|PrcView|SupplierIfsc|GrnCancel|InvoiceMsme|PoAmendBudget|RfxCollab|InvoiceCancel|AdvancePayments|Attachments|InvoiceCancelGrn|AwardJustification|InvoiceRefValidation|RejectedNotPending|CxoRevertPartialBudget|IntakePartialRfxReuse|CxoTwoIntakePayments|AwardCancelReaward|IntakeBulkUpload|IntakeOverQtyRfx|IntakeDoubleTabRfx|AwardAttachmentCarry|PoRejectEditPrc|PrCloneBudget|ShortCloseBudget|InvoiceTaxQtyWorkflow|InvoicePartialQtyMatching|InvoiceDuplicateRefCrossPortal|SupplierEditAccess|PoCancelPrcReconvert|CxoCancelBudgetRelease|IntakeTwoAddressRfx|SummaryCarryForward|PaymentEdgeCases|AdvanceEdgeCases|CxoEdgeCases|SupplierBlock|IntakeAmendAfterRfx|IntakeOverCxoValue|IntakeCxoState|PoGrnEdgeCases|PoInwardMatching|CreditNote|SupplierEdgeCases|RfxTwoAddressAward).*\.spec\.js/,
+      testMatch: /testSuite(?!NSEFhappyPATHS|CxoInvoice|NsefCXOtest|IntakeNegative|IntakeListing|NSETracksHotfixes|RFXtests|SupplierPortal|allmodulesrejectedit|InvoiceDisputed|ModuleListings|CrossModuleDocs|Requisition|ActivityTimeline|RFXAnalysis|SaveEditSubmit|Dashboard|SupplierOnboarding|PurchaseOrder|InvoiceAckRules|CxoClone|QaClarified|Reports|AuctionFlow|AllReports|ShortClose|DoubleSubmit|RfxEvaluation|InvoiceVendorRpt|PrEdit|PrcView|SupplierIfsc|GrnCancel|InvoiceMsme|PoAmendBudget|RfxCollab|InvoiceCancel|AdvancePayments|Attachments|InvoiceCancelGrn|AwardJustification|InvoiceRefValidation|RejectedNotPending|CxoRevertPartialBudget|IntakePartialRfxReuse|CxoTwoIntakePayments|AwardCancelReaward|IntakeBulkUpload|IntakeOverQtyRfx|IntakeDoubleTabRfx|AwardAttachmentCarry|PoRejectEditPrc|PrCloneBudget|ShortCloseBudget|InvoiceTaxQtyWorkflow|InvoicePartialQtyMatching|InvoiceDuplicateRefCrossPortal|SupplierEditAccess|PoCancelPrcReconvert|CxoCancelBudgetRelease|IntakeTwoAddressRfx|SummaryCarryForward|PaymentEdgeCases|AdvanceEdgeCases|CxoEdgeCases|SupplierBlock|IntakeAmendAfterRfx|IntakeOverCxoValue|IntakeCxoState|PoGrnEdgeCases|PoInwardMatching|CreditNote|SupplierEdgeCases|RfxTwoAddressAward|RfxRepeatedApprover).*\.spec\.js/,
       use: {
         storageState: 'auth.json',
       },
@@ -97,6 +111,7 @@ export default defineConfig({
     {
       name: 'nsef-setup',
       testMatch: /auth\.nsef\.setup\.js/,
+      ...teardown,
     },
 
     {
@@ -122,8 +137,19 @@ export default defineConfig({
     }] : []),
 
     {
+      name: 'rfx-repeated-approver',
+      testMatch: /testSuiteRfxRepeatedApprover\.spec\.js/,
+      use: {
+        storageState: 'auth.nsef.json',
+      },
+      // Playwright does not allow a teardown project to have dependencies.
+      ...(LAST ? {} : { dependencies: ['nsef-setup'] }),
+    },
+
+    {
       name: 'supplier-setup',
       testMatch: /auth\.supplier\.setup\.js/,
+      ...teardown,
     },
 
     {

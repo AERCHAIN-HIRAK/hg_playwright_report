@@ -1,6 +1,7 @@
 import { test as setup } from '@playwright/test';
 import { NSEFoundationActions } from '../pages/NSEFoundationActions';
 import data from '../pages/NSEFoundationData.json';
+import { ensureOffAtRunStart } from '../utils/repeatedApprovers.js';
 
 // One-time login for the NSE Foundation user (nsefsupport@demo.com).
 // Saves the authenticated session to auth.nsef.json, which both NSEF suites
@@ -31,4 +32,8 @@ setup('NSEF login and save session', async ({ page }) => {
     // cannot fail a whole run.
     await a.openApp(data);
     await a.ensureSupplierUnblocked(30485);
+
+    // testSuiteRfxRepeatedApprover turns on a UAT-wide RFX setting that breaks every
+    // other RFX approval. If it was left on, turn it off before any suite starts.
+    await ensureOffAtRunStart(page, data.login);
 });

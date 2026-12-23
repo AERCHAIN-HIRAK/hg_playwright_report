@@ -2,6 +2,7 @@ import { test as setup } from '@playwright/test';
 import { NSEFoundationActions } from '../pages/NSEFoundationActions';
 import { SupplierPortalActions } from '../pages/SupplierPortalActions';
 import data from '../pages/NSEFoundationData.json';
+import { ensureOffAtRunStart } from '../utils/repeatedApprovers.js';
 
 // One-time combined login for the supplier-portal E2E suite.
 //
@@ -14,7 +15,7 @@ import data from '../pages/NSEFoundationData.json';
 // holding both authenticates every page the suite touches. We log into each
 // portal in turn, then save the combined session to auth.supplier.json.
 setup('CAPP + SAPP login and save combined session', async ({ page }) => {
-    setup.setTimeout(180000);
+    setup.setTimeout(600000);
     await page.setViewportSize({ width: 1800, height: 900 });
 
     // 1) CAPP login (sets x-capp-nse-uat-token)
@@ -34,4 +35,7 @@ setup('CAPP + SAPP login and save combined session', async ({ page }) => {
     await sapp.openRfxListing();
 
     await page.context().storageState({ path: 'auth.supplier.json' });
+
+    // See auth.nsef.setup.js: a UAT-wide RFX setting must be off before any suite.
+    await ensureOffAtRunStart(page, data.login);
 });

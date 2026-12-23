@@ -12533,6 +12533,55 @@ export class NSEFoundationActions {
         return url;
     }
 
+    /**
+     * Clone the RFX currently open, unchanged apart from the bid dates (the clone
+     * drops them), and submit it. Leaves the page on the new RFX; returns its URL.
+     */
+    async cloneRfxAndSubmit(data) {
+        await this.clickV4MenuItem('Clone');
+        await this.page.waitForURL(/\/quote-requests\/\d+\/clone/, { timeout: 120000 });
+        await this.page.waitForTimeout(5000);
+        await this.fillSourcingCommercialBidDueDate(data);
+        await this.fillSourcingTechnicalBidDueDate(data);
+        await this.submitSourcingEvent();
+        await this.page.waitForURL(u => /\/quote-requests\/\d+/.test(u.pathname) && !/\/clone/.test(u.pathname), { timeout: 120000 });
+        await this.waitForCappDetailLoaded('RFX clone');
+        console.log(`[Sourcing] clone submitted → ${this.page.url()}`);
+        return this.page.url();
+    }
+
+    /**
+     * More → Reassign Workflow Approver → `approver` → reason → Reassign, when the
+     * app must refuse it. Returns every message shown (a toast can vanish quickly,
+     * so text is collected from the click on, not read once at the end).
+     */
+    async reassignApproverExpectingRefusal(approver, reason) {
+        await this.waitForCappDetailLoaded('Reassign');
+        await this.clickV4MenuItem('Reassign Workflow Approver');
+        const picker = this.page.locator(`xpath=${L.reassignUserDropdown}`).first();
+        await picker.waitFor({ state: 'visible', timeout: 120000 });
+        await this._quiet('reassign dialog');
+        await picker.click();
+        await this.page.locator(`[data-value="${approver}"]`).first().click({ timeout: 120000 });
+        await this.page.locator(`xpath=${L.reassignReasonField}`).first().fill(reason);
+
+        await this.page.evaluate(() => {
+            const seen = window.__messages = new Set();
+            const sel = '[data-sonner-toast], [role="alert"], [role="status"], [role="alertdialog"], [class*="toast" i]';
+            const grab = () => document.querySelectorAll(sel).forEach(e => {
+                const t = (e.innerText || '').replace(/\s+/g, ' ').trim();
+                if (t) seen.add(t);
+            });
+            new MutationObserver(grab).observe(document.body, { childList: true, subtree: true, characterData: true });
+        });
+        await this.page.locator(`xpath=${L.reassignSubmitBtn}`).first().click();
+        await this.page.waitForFunction(() => window.__messages.size > 0, null, { timeout: 60000 }).catch(() => {});
+        await this.page.waitForTimeout(1500);
+        const messages = await this.page.evaluate(() => [...window.__messages]);
+        console.log(`[Reassign] messages after Reassign: ${JSON.stringify(messages)}`);
+        return messages;
+    }
+
     // ── Double-submit protection (sheet scenario 113) ─────────────────────────
 
     /**
