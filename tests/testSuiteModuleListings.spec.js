@@ -194,8 +194,7 @@ for (const mod of MODULES) {
 
             test(`filtering by ${mod.statusColumn} narrows the table to that value @V3Listing @Filter`, async () => {
                 await listing.openColumnFilter(mod.statusColumn);
-                const options = (await listing.getFilterOptionTexts()).filter(Boolean);
-                test.skip(options.length === 0, 'no filter options available');
+                const options = await listing.waitForFilterOptions();
 
                 // Pick a value that actually exists in the current page of data,
                 // so the assertion is meaningful rather than trivially empty.
@@ -212,7 +211,7 @@ for (const mod of MODULES) {
 
             test(`filter search narrows the option list @V3Listing @Filter`, async () => {
                 await listing.openColumnFilter(mod.statusColumn);
-                const before = (await listing.getFilterOptionTexts()).filter(Boolean);
+                const before = await listing.waitForFilterOptions();
                 test.skip(before.length < 2, 'not enough options to narrow');
 
                 await listing.searchInFilterPopup(before[0]);
@@ -223,10 +222,11 @@ for (const mod of MODULES) {
 
             test(`Clear Selection resets the popup state @V3Listing @Filter`, async () => {
                 await listing.openColumnFilter(mod.statusColumn);
-                const options = (await listing.getFilterOptionTexts()).filter(Boolean);
-                test.skip(options.length === 0, 'no filter options available');
+                const options = await listing.waitForFilterOptions();
                 await listing.selectFilterOption(options[0]);
+                await listing.assertFilterOptionTicked(options[0]);
                 await listing.clearFilterSelection();
+                await listing.assertFilterOptionTicked(options[0], false);
                 await listing.verifyFilterPopupOpen();
                 await listing.closeFilterPopupIfOpen();
             });

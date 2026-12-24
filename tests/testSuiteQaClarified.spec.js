@@ -167,79 +167,50 @@ test.describe('QA-clarified scenarios', () => {
         }
     });
 
-    // ── Scenarios 53 + 54 ─────────────────────────────────────────────────────
-    //
-    // Both need the SAME kind of record: a Requisition whose Source is
-    // "intakes" (Intake converted straight to PR). A Requisition raised from an
-    // award carries Source = "awards" and shows no Intake link at all, so
-    // picking an arbitrary PR would make these pass or fail by luck.
-    //
-    // Verified on UAT 2026-09-01 against PR-NSEFN-26-121 (/requisitions/1083):
-    //   Source "intakes"  → new tab /intakes/2201/overview
-    //   BRF - Description "Dont Touch/HG Auomation PURPOSE" → budget drawer
-    test.describe('Requisition raised from an Intake', () => {
+    // ── S50 ───────────────────────────────────────────────────────────────────
+    // User decision 2026-12-24: check a PR whose Source is "awards" (it was
+    // "intakes"; those have drifted deep into the listing). The Source value is
+    // itself the link: "Awards" → new tab /rfx/<id>/awards/<id>.
+    test('a Requisition raised from an award links back to that award @PR @Award @Link @S50', async ({ page }) => {
+        const pr = new v3DetailActions(page, v3data.modules.requisition);
+        await page.setViewportSize({ width: 1800, height: 900 });
+        const prCode = await pr.openFirstTransactionWithColumnValueAcrossPages(
+            'Source', 'awards', { baseUrl: v3data.baseUrl, tag: 'S50' });
+        expect(prCode, 'no Requisition with Source "awards" in the listing').toBeTruthy();
 
-        // Nested describes do NOT inherit the outer configure() budget.
-        test.describe.configure({ timeout: 180000 });
+        await pr.waitForBlueLink('Awards', 120000);
+        // The PR also shows the award's code; the page that opens must be that award.
+        const awardCode = (await pr.waitForBlueLinkTexts(/^AWD-/)).find(t => /^AWD-/.test(t));
+        expect(awardCode, `${prCode} shows no award code`).toBeTruthy();
 
-        /** @type {import('@playwright/test').Page} */
-        let sharedPage;
-        let prCode = null;
+        const popup = await pr.clickBlueLinkExpectingNewTab('Awards');
+        await expect(popup, `the Source link on ${prCode} did not open an award`)
+            .toHaveURL(/\/awards\/\d+/, { timeout: 120000 });
+        await expect(popup.getByText(awardCode).first(), `the award that opened is not ${awardCode}`)
+            .toBeVisible({ timeout: 120000 });
+        console.log(`[S50] ${prCode} → ${awardCode} at ${popup.url()}`);
+        await popup.close().catch(() => {});
+    });
 
-        // One navigation serves both assertions — the PR is read-only here.
-        test.beforeEach(async ({ page }) => {
-            const pr = new v3DetailActions(page, v3data.modules.requisition);
-            await page.setViewportSize({ width: 1800, height: 900 });
-            // ACROSS PAGES (QA, 2026-09-21). The single-page lookup skipped both
-            // S50 and S51 in the 2026-09-16 full run — the tenant does hold
-            // intake-sourced Requisitions, they had just drifted off page 1.
-            prCode = await pr.openFirstTransactionWithColumnValueAcrossPages(
-                'Source', 'intakes', { baseUrl: v3data.baseUrl, tag: 'S50/S51' });
-            sharedPage = page;
-        });
+    // ── S51 ───────────────────────────────────────────────────────────────────
+    // Also on a PR whose Source is "awards" (user decision 2026-12-24).
+    test('a Requisition raised from an award exposes its budget link, which opens the budget @PR @Budget @S51', async ({ page }) => {
+        const pr = new v3DetailActions(page, v3data.modules.requisition);
+        await page.setViewportSize({ width: 1800, height: 900 });
+        const prCode = await pr.openFirstTransactionWithColumnValueAcrossPages(
+            'Source', 'awards', { baseUrl: v3data.baseUrl, tag: 'S51' });
+        expect(prCode, 'no Requisition with Source "awards" in the listing').toBeTruthy();
 
-        test('links back to the Intake it was converted from @PR @Intake @Link @S50', async ({ page }) => {
-            test.skip(!prCode, 'no Requisition with Source "intakes" on ANY listing page');
-            const pr = new v3DetailActions(page, v3data.modules.requisition);
-            console.log(`[S53] ${prCode}`);
+        // QA: for our data the budget is named "Dont Touch".
+        await pr.waitForBlueLinkTexts(/Dont Touch/i);
+        const { label, text } = await pr.openBudgetDrawer('Dont Touch');
+        expect(label, 'budget link is not under a labelled field').toBeTruthy();
 
-            // The Source value itself is the link — a blue div, new tab.
-            // General Details paints after the header, so wait rather than
-            // snapshotting the blue links immediately.
-            await pr.waitForBlueLink('intakes');
-            const links = await pr.getBlueLinkTexts();
-            expect(links, `no "intakes" link on ${prCode}; blue links were ${JSON.stringify(links)}`)
-                .toContain('intakes');
-
-            const popup = await pr.clickBlueLinkExpectingNewTab('intakes');
-            const url = popup.url();
-            await popup.close().catch(() => {});
-
-            expect(url, `the Intake link on ${prCode} did not open an intake`)
-                .toMatch(/\/intakes\/\d+/);
-            console.log(`[S53] opened ${url}`);
-        });
-
-        test('exposes the budget link, which opens the budget @PR @Budget @S51', async ({ page }) => {
-            // Same PR as S50 above — QA confirmed the budget link is present on
-            // the very requisition the intake-source search lands on.
-            test.skip(!prCode, 'no Requisition with Source "intakes" on ANY listing page');
-            const pr = new v3DetailActions(page, v3data.modules.requisition);
-            console.log(`[S54] ${prCode}`);
-
-            // QA: for our data the budget is named "Dont Touch".
-            const { label, text } = await pr.openBudgetDrawer('Dont Touch');
-
-            expect(label, 'budget link is not under a labelled field').toBeTruthy();
-            console.log(`[S54] link label "${label}"`);
-
-            // The drawer must actually describe the budget, not just be open.
-            expect(text, `budget drawer does not name the budget; it read: ${text.slice(0, 200)}`)
-                .toMatch(/Dont Touch/i);
-            expect(text, 'budget drawer shows no budget amount')
-                .toMatch(/budget/i);
-            console.log(`[S54] drawer: ${text.slice(0, 160)}`);
-        });
+        // The drawer must actually describe the budget, not just be open.
+        expect(text, `budget drawer does not name the budget; it read: ${text.slice(0, 200)}`)
+            .toMatch(/Dont Touch/i);
+        expect(text, 'budget drawer shows no budget amount').toMatch(/budget/i);
+        console.log(`[S51] ${prCode} link label "${label}" → drawer: ${text.slice(0, 160)}`);
     });
 
     // ── Scenario 34 ───────────────────────────────────────────────────────────

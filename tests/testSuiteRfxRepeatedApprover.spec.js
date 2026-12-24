@@ -58,7 +58,7 @@ test.describe('RFX — repeated approvers', () => {
         // Stage 2 → the same person: refused, with the reason.
         const messages = await a.reassignApproverExpectingRefusal(APPROVER, 'Repeated approver check');
         expect(messages.join(' | '), 'the reassign should be refused with the reason')
-            .toMatch(new RegExp(`Cannot reassign\\s*[:-]\\s*${APPROVER} already present in different stage of this workflow`, 'i'));
+            .toMatch(new RegExp(`Cannot reassign\\s*[:-]\\s*${APPROVER} (is )?already present in different stage of this workflow`, 'i'));
 
         // And nothing changed: had it gone through, Approve would now be offered to us.
         await page.reload({ waitUntil: 'domcontentloaded' });

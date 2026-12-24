@@ -1878,6 +1878,23 @@ export class NSEFoundationActions {
         return opts;
     }
 
+    /** Intake create form: searching the CXO field for {code} must END on "No option
+     *  found". The text is awaited, and re-read after a pause, so a list that is
+     *  merely slow to load cannot pass as "not offered". */
+    async assertIntakeCxoNotOffered(code) {
+        const trigger = this.page.locator(IL.intakeCXOtransaction).first();
+        await trigger.waitFor({ state: 'visible', timeout: 120000 });
+        await this._openDropdown(trigger, { hasSearch: true });
+        await this.page.locator(IL.intakeCXOtransactionSearch).last().fill(code);
+        const none = this.page.getByText('No option found', { exact: false }).first();
+        const offered = this.page.getByRole('option').filter({ hasText: code });
+        await expect(none.or(offered.first()).first(), `the CXO search for ${code} never settled`).toBeVisible({ timeout: 120000 });
+        await this.page.waitForTimeout(5000);
+        expect(await offered.count(), `${code} is still offered to a new Intake`).toBe(0);
+        await expect(none, `no "No option found" for ${code}`).toBeVisible({ timeout: 120000 });
+        console.log(`[Intake] CXO search for "${code}" → "No option found"`);
+    }
+
     /** Released Intake › More › Cancel → reason → Submit (same dialog as CXO). */
     async cancelIntake(reason = 'Cancelled by automation') {
         await this.cancelCxo(reason);
@@ -8145,13 +8162,19 @@ export class NSEFoundationActions {
             has: this.page.locator('div').getByText(fromItem, { exact: true }),
         }).first();
         await card.waitFor({ state: 'visible', timeout: AUDIT_WAIT });
-        const select = card.locator('select');
-        const value = await select.locator('option').evaluateAll((opts, to) => {
-            const o = opts.find(op => op.textContent.trim().startsWith(`${to} (`));
-            return o ? o.value : null;
-        }, toItem);
-        expect(value, `"${fromItem}" split has no TO option for "${toItem}"`).toBeTruthy();
-        await select.selectOption(value, { timeout: AUDIT_WAIT });
+        // The TO field is an ant-select since Dec 2026 (it was a native <select>):
+        // its options exist only once it is opened.
+        const toField = card.locator('.ant-select').first();
+        await toField.click({ timeout: AUDIT_WAIT });
+        const options = this.page.locator(L.budgetTransferTargetOpt);
+        await options.first().waitFor({ state: 'visible', timeout: AUDIT_WAIT });
+        const texts = (await options.allInnerTexts()).map(t => t.trim());
+        console.log(`[BUDGET] TO options for ${fromItem}: ${JSON.stringify(texts)}`);
+        const index = texts.findIndex(t => t === toItem || t.startsWith(`${toItem} (`));
+        expect(index, `"${fromItem}" split has no TO option for "${toItem}" in ${JSON.stringify(texts)}`)
+            .toBeGreaterThanOrEqual(0);
+        await options.nth(index).click({ timeout: AUDIT_WAIT });
+        await expect(toField, 'the TO field did not take the chosen item').toContainText(toItem, { timeout: AUDIT_WAIT });
         await card.locator('input[type="number"]').fill(String(amount), { timeout: AUDIT_WAIT });
 
         const submit = modal.locator(L.budgetTransferSubmit);

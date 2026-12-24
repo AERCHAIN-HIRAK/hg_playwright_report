@@ -234,6 +234,20 @@ export class v3ListingActions {
         return out;
     }
 
+    /** The popup can open a moment before its options are drawn (GRN listing,
+     *  2026-12-24: empty at 0 ms, 7 options 42 ms later), so wait for them. */
+    async waitForFilterOptions() {
+        await expect(this.page.locator(L.filterPopup_Options).first(), 'the filter popup shows no options')
+            .toBeVisible({ timeout: 120000 });
+        return (await this.getFilterOptionTexts()).filter(Boolean);
+    }
+
+    async assertFilterOptionTicked(value, ticked = true) {
+        await expect(this.page.locator(L.filterPopup_OptionByText(value)).first(),
+            `"${value}" should be ${ticked ? 'ticked' : 'cleared'}`)
+            .toHaveClass(ticked ? /(^|\s)checked-style/ : /not-checked/, { timeout: 120000 });
+    }
+
     async selectFilterOption(value) {
         await this.page.locator(L.filterPopup_OptionByText(value)).first().click();
     }

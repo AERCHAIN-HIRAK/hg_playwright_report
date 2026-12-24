@@ -13,20 +13,20 @@ import { snapshotFixtures, restoreFixtures } from '../pages/fixtureGuard';
 // QA RULING 2026-12-18 (overrides the sheet): marking an intake Processed counts
 // its UNCONVERTED amount as CONSUMED. So on a ₹2,00,000 CXO with intake 1 = 100,
 // only 50 sent to RFX → PR, and intake 1 then marked Processed, the CXO has
-// nothing left: a new intake for the other 50 is refused with the toast
-// "CXO <code> amount is consumed". Verified on CXO-FNSE-26-1528 and -1533.
+// nothing left. Since the EC060 fix (2026-12-22) such a CXO is not offered to a new
+// intake at all: the search says "No option found" (CXO-FNSE-26-1642 and -1650).
+// Before that it could be picked, and the submit was refused with a toast.
 //
 // The test therefore checks:
 //   1. after a 50-of-100 conversion the intake reads "Partially Processed"
 //      (not "Processed"), and
-//   2. after Mark Processed, a second intake for the remaining 50 is refused.
+//   2. after Mark Processed, the CXO is not offered to a second intake.
 //
 // Until 2026-12-18 step 2 expected the second intake to go through to a PR.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const INTAKE1_QTY = 100;   // the intake carries the CXO's full quantity
 const RFX1_QTY = 50;       // …but only half of it is converted to the RFX
-const INTAKE2_QTY = 50;    // the unconverted half, asked for again — refused
 
 let dataSnapshot = null;
 
@@ -39,9 +39,9 @@ test.describe('Intake — partial RFX conversion, then the intake is closed', ()
     test.afterAll(() => { restoreFixtures(dataSnapshot, { tag: 'S6' }); });
 
     test('half an intake is converted to an RFX, the intake is closed, and the CXO\'s '
-        + 'unconverted half counts as consumed (a new intake for it is refused) @Intake @RFX @Budget @S6 @Slow',
+        + 'unconverted half counts as consumed (the CXO is not offered to a new intake) @Intake @RFX @Budget @S6 @Slow',
         async ({ page }) => {
-            test.setTimeout(3_600_000); // 60 min — one CXO-to-PR chain, then a refused intake
+            test.setTimeout(3_600_000); // 60 min — one CXO-to-PR chain, then the CXO search
 
             const a = new NSEFoundationActions(page);
             await page.setViewportSize({ width: 1800, height: 900 });
@@ -83,20 +83,17 @@ test.describe('Intake — partial RFX conversion, then the intake is closed', ()
             await a.assertIntakeStatusProcessed();
             await a.takeScreenshot('s6_intake1_marked_processed');
 
-            // ── A SECOND intake on the SAME CXO for the remaining 50 is REFUSED.
+            // ── The SAME CXO can no longer be picked for a new intake.
             //    QA 2026-12-18: marking an intake Processed counts its unconverted
-            //    amount as CONSUMED, so the CXO has nothing left. The user sees the
-            //    toast "CXO <code> amount is consumed". (Until 2026-12-18 this test
-            //    expected the remaining half to be reusable.)
+            //    amount as CONSUMED, so the CXO has nothing left. Intake 1 found this
+            //    CXO with the same search, so an empty result here is meaningful.
             await a.clickIntakeTab();
             await a.clickCreateIntake();
             await a.assertIntakeCreatePage();
             await a.waitForCreatePageLoaded();
-            const msg = await a.expectIntakeRefused(
-                () => a.createAndSubmitIntake(data, { qty: INTAKE2_QTY }), 'S6 second intake');
-            expect(msg, `a new intake on ${cxoCode} after ${intake1} was marked Processed should be refused`)
-                .toMatch(/amount is consumed/i);
-            await a.takeScreenshot('s6_second_intake_refused');
+            await a.expandIntakeSections();
+            await a.assertIntakeCxoNotOffered(cxoCode);
+            await a.takeScreenshot('s6_cxo_not_offered');
         });
 
 });

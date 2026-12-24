@@ -5,11 +5,20 @@ import nodemailer from "nodemailer";
 import fs from "fs";
 import path from "path";
 import axios from "axios";
-import FormData from "form-data";
 
 const WEBHOOK_URL = process.env.SLACK_WEBHOOK;
 const SLACK_BOT_TOKEN = process.env.SLACK_BOT_TOKEN;
 const SLACK_CHANNEL_ID = process.env.SLACK_CHANNEL_ID;
+const { REPORT_EMAIL_USER, REPORT_EMAIL_PASS, REPORT_EMAIL_TO } = process.env;
+
+// Usage: node utils/sendReports.js [results.json] [--dry-run] [--to someone@x] [--email-only]
+const args = process.argv.slice(2);
+const DRY_RUN = args.includes("--dry-run");
+const EMAIL_ONLY = args.includes("--email-only");
+const TO = args.includes("--to") ? args[args.indexOf("--to") + 1] : REPORT_EMAIL_TO;
+const RESULTS = args.find((a) => a.endsWith(".json")) ?? "test-results/results.json";
+// Gmail refuses messages over 25 MB, and attachments grow by a third in transit.
+const MAX_ATTACHMENT = 17 * 1024 * 1024;
 
 // Strip ANSI escape codes from Playwright error messages
 function stripAnsi(str) {
@@ -71,7 +80,7 @@ export async function sendReport() {
   console.log("📧 sendReport function started...");
 
   try {
-    const resultsPath = path.resolve("test-results/results.json");
+    const resultsPath = path.resolve(RESULTS);
     const rawData = fs.readFileSync(resultsPath, "utf-8");
     const report = JSON.parse(rawData);
 
@@ -126,61 +135,77 @@ export async function sendReport() {
     parseSuites(report.suites);
 
     const summary = `Total: ${total} | Passed: ${passed} | Flaky: ${flaky} | Failed: ${failed} | Skipped: ${skipped}`;
-    const date = new Date().toLocaleString();
+    const date = new Date(report.stats?.startTime ?? Date.now()).toLocaleString();
+    const hours = ((report.stats?.duration ?? 0) / 3600000).toFixed(1);
+    const list = (title, rows) => (rows.length ? `\n\n${title}\n${rows.map((r) => `- ${r}`).join("\n")}` : "");
+    const emailText = `Automation execution completed.\n\nStarted: ${date}\nDuration: ${hours} h\n${summary}`
+      + list("Failed:", failedTests.map((t) => `${t.title}\n    ${t.error}`))
+      + list("Flaky (passed on retry):", flakyTests);
 
-    // ================= EMAIL =================
-    const transporter = nodemailer.createTransport({
-      service: "gmail",
-      auth: {
-        user: "hirak.goswami@aerchain.io",
-        pass: "azncqrbbxxkfbjiz",
-      },
-    });
-
-    const reportPath = path.resolve("playwright-report/index.html");
-
-    await transporter.sendMail({
-      from: "hirak.goswami@aerchain.io",
-      to: "mohammed.hammad@aerchain.io",
-      subject: "Playwright Test Report",
-      text: `Automation execution completed.\n\n${summary}`,
-      attachments: [
-        {
-          filename: "PlaywrightReport.html",
-          path: reportPath,
-        },
-      ],
-    });
-
-    console.log("✅ Email sent successfully");
-
-    // ================= SLACK SUMMARY MESSAGE =================
-    const reportUrl = "https://aerchain-hirak.github.io/hg_playwright_report/";
-    const user1 = "<@U026PKJJHC6>";
-    const user2 = "<@U02DHMS34G6>";
-    const user3 = "<@U026BUKTDEJ>";
-
+    // Slack treats & < > as markup, and cuts very long messages, so cap the lists.
+    const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const slackList = (title, rows) => (rows.length
+      ? `\n\n${title}\n${rows.slice(0, 30).map((r) => `• ${r}`).join("\n")}${rows.length > 30 ? `\n…and ${rows.length - 30} more (see the email report)` : ""}`
+      : "");
     const slackMessage = {
-      text: `
-🚀 *Playwright Automation Report*
+      text: `🚀 *Playwright Automation Report*
 
-${user1} ${user2} ${user3}
-
-📅 *Execution Time:* ${date}
+📅 *Started:* ${date}  |  ⏱ ${hours} h
 
 📊 *Summary:*
 • Total: ${total}
 • Passed: ${passed} ✅
 • Flaky (passed on retry): ${flaky} ⚠️
 • Failed: ${failed} ❌
-• Skipped: ${skipped} ⏭
-${flakyTests.length ? `\n⚠️ *Flaky:*\n${flakyTests.map(t => `• ${t}`).join('\n')}\n` : ''}
-🔗 *View Report:* ${reportUrl}
-`,
+• Skipped: ${skipped} ⏭`
+        + slackList("❌ *Failed:*", failedTests.map((t) => `${esc(t.title)}\n    _${esc(t.error.slice(0, 150))}_`))
+        + slackList("⚠️ *Flaky:*", flakyTests.map(esc)),
     };
 
-    await axios.post(WEBHOOK_URL, slackMessage);
-    console.log("✅ Slack message sent");
+    if (DRY_RUN) {
+      console.log(`[dry run] nothing sent. Email to ${TO}:\n\n${emailText}\n\n[dry run] Slack:\n\n${slackMessage.text}`);
+      return;
+    }
+
+    // Each channel is tried on its own: one failing must not stop the other.
+    // ================= EMAIL =================
+    try {
+      if (!REPORT_EMAIL_USER || !REPORT_EMAIL_PASS || !TO) {
+        throw new Error("REPORT_EMAIL_USER / REPORT_EMAIL_PASS / REPORT_EMAIL_TO missing in .env");
+      }
+      const reportPath = path.resolve("playwright-report/index.html");
+      const size = fs.existsSync(reportPath) ? fs.statSync(reportPath).size : 0;
+      const attach = size > 0 && size <= MAX_ATTACHMENT;
+      const transporter = nodemailer.createTransport({
+        service: "gmail",
+        auth: { user: REPORT_EMAIL_USER, pass: REPORT_EMAIL_PASS },
+      });
+      const info = await transporter.sendMail({
+        from: REPORT_EMAIL_USER,
+        to: TO,
+        subject: `Playwright Test Report: ${passed} passed, ${flaky} flaky, ${failed} failed`,
+        text: emailText + (attach ? "" : "\n\n(The HTML report is missing or too large to attach.)"),
+        attachments: attach ? [{ filename: "PlaywrightReport.html", path: reportPath }] : [],
+      });
+      console.log(`✅ Email accepted for ${info.accepted.join(", ")}`);
+    } catch (error) {
+      process.exitCode = 1;
+      console.error("❌ Email not sent:", error.message);
+    }
+
+    if (EMAIL_ONLY) return;
+
+    // ================= SLACK SUMMARY MESSAGE =================
+    try {
+      if (!WEBHOOK_URL) throw new Error("SLACK_WEBHOOK missing in .env");
+      await axios.post(WEBHOOK_URL, slackMessage);
+      console.log("✅ Slack message sent");
+    } catch (error) {
+      // "no_service" = the webhook was removed in Slack; a new one is needed.
+      process.exitCode = 1;
+      console.error("❌ Slack message not sent:", error.response?.data ?? error.message);
+      return;
+    }
 
     // ================= SCREENSHOT UPLOADS =================
     const screenshotsToUpload = failedTests.filter((t) => t.screenshotPath);
@@ -200,7 +225,8 @@ ${flakyTests.length ? `\n⚠️ *Flaky:*\n${flakyTests.map(t => `• ${t}`).join
       }
     }
   } catch (error) {
-    console.error("❌ Error:", error);
+    process.exitCode = 1;
+    console.error("❌ Error:", error.message);
   }
 }
 

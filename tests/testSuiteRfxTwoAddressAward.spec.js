@@ -131,6 +131,7 @@ test.describe('One RFX, two delivery + billing addresses → one PR → auto PO(
         await a.openPrcFromConversions();
         const { count, codes } = await a.readConversionPoCodes('EC093');
         console.log(`[EC093] RESULT — one RFX, two addresses → PR ${prCode} → ${count} auto PO(s): ${JSON.stringify(codes)}`);
-        expect(count, 'the submitted PR should auto-create at least one PO').toBeGreaterThanOrEqual(1);
+        // Two addresses → two POs, confirmed as correct by QA on 2026-12-24.
+        expect(count, 'the submitted PR should auto-create one PO per address').toBe(2);
     });
 });
