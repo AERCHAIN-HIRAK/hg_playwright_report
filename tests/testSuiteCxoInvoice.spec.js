@@ -367,6 +367,42 @@ test.describe('Non-PO (CXO) Invoice', () => {
         console.log(`[NONPO] post-cancel invoice created: ${a.getSavedInvoiceCode()}`);
     });
 
+    // CS-2438 (Dec 2026): recalling a CXO invoice did not release its budget. Once
+    // the invoice was edited to another BRF and cancelled, the first BRF stayed
+    // consumed for good and the customer could not upload the invoice again.
+    //
+    // Unlike a rejection (previous test), a recall must free the value straight
+    // away: the CXO is invoiced in FULL, so a second full-value invoice can only
+    // be submitted if the recall released the first one.
+    test('Recalling a CXO invoice releases its budget: the full value can be invoiced again @NonPO @Budget @Recall @CS2438', async ({ page }) => {
+        test.setTimeout(1800000); // 30 min — CXO create + release, two invoices
+
+        const { a, cxoCode } = await cxoThenInvoiceForm(page);
+        const submitFullValueInvoice = async () => {
+            await a.fillNonPoBudgetCombination(data);
+            await a.selectNonPoBrf(data);
+            await a.fillNonPoInvoiceDetails(data);
+            await a.addNonPoLineItem(data, { qty: data.nonPoInvoice.fullQty, price: data.nonPoInvoice.fullPrice });
+            await a.submitInvoice();
+            await a.saveInvoiceCode();
+            return a.getSavedInvoiceCode();
+        };
+
+        const recalled = await submitFullValueInvoice();
+        await a.openSavedInvoice(data);
+        expect(await a.recallInvoice('Recalled by automation'), `${recalled} could not be recalled`).toBeTruthy();
+        await a.assertCappDocStatus('Rejected', 'NONPO-INV');   // where a recall lands an invoice
+
+        await a.openNonPoInvoiceCreatePage({ direct: true });
+        await a.uploadNonPoInvoiceDocument(data);
+        await a.selectNonPoTemplate(data);
+        await a.expandNonPoSections();
+        await a.selectNonPoCxo(cxoCode);
+        const second = await submitFullValueInvoice();
+        expect(second, 'no new invoice was created after the recall').not.toBe(recalled);
+        console.log(`[CS2438] ${recalled} recalled → ${second} took the full value of ${cxoCode}`);
+    });
+
     // ── Sheet scenario 130 ───────────────────────────────────────────────────
     // "Verify that rejecting an Invoice at the approval stage updates its status
     //  consistently across the detail page, listing page, and reports."

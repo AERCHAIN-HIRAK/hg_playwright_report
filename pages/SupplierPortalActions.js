@@ -449,11 +449,11 @@ export class SupplierPortalActions {
      *  real submit: the Invoice Number is set to an already-used reference, Submit
      *  is clicked, the Validations popup is read, and "Make Changes" returns to the
      *  still-filled form where the fresh number is restored. The outcome is left on
-     *  `this.lastDuplicateAttempt` — the return value stays the created invoice code
+     *  `this.duplicateAttempts` (one per reference given) — the return value stays the created invoice code
      *  so existing callers are unaffected. The duplicate is NEVER submitted through,
      *  even if the app wrongly passes it, so a failing app cannot create a colliding
      *  invoice as a side effect of the test. */
-    async createInvoiceFromPo(data, { beforeSubmit = null, duplicateFirst = null } = {}) {
+    async createInvoiceFromPo(data, { beforeSubmit = null, duplicateFirst = [] } = {}) {
         await this.openPoCreateMenu('Invoice');
 
         // "Select PO Items" dialog → Submit.
@@ -518,9 +518,9 @@ export class SupplierPortalActions {
             await this.page.waitForTimeout(800);
         }
 
-        if (duplicateFirst) {
-            this.lastDuplicateAttempt =
-                await this._attemptDuplicateReference(duplicateFirst, invoiceNumber);
+        this.duplicateAttempts = [];
+        for (const reference of duplicateFirst) {
+            this.duplicateAttempts.push(await this._attemptDuplicateReference(reference, invoiceNumber));
         }
 
         // ── Submit → "Validations" (Proceed) → "Approvers" (Submit) ──
@@ -651,8 +651,10 @@ export class SupplierPortalActions {
      */
     async _attemptDuplicateReference(duplicate, freshNumber) {
         console.log(`[SAPP Invoice] duplicate rehearsal - setting reference to "${duplicate}"`);
-        await this.page.locator(`xpath=${S.invoiceNumberInput}`).first().fill(String(duplicate));
+        const num = this.page.locator(`xpath=${S.invoiceNumberInput}`).first();
+        await num.fill(String(duplicate));
         await this.page.waitForTimeout(800);
+        await expect(num).toHaveValue(String(duplicate));   // kept as typed, letter case included
 
         const submitBtn = this.page.locator(`xpath=${S.invoiceSubmitBtn}`).last();
         const dialog = this.page.locator('xpath=//div[@role="dialog"]').last();

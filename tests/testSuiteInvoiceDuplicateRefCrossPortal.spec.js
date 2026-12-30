@@ -168,33 +168,36 @@ test.describe.serial('Invoice — duplicate reference across portals + review-st
             // ── (2) SAPP: duplicate refused, then created with a fresh reference ─
             await s.openPoListing();
             await s.openSavedPoFromListing();
-            const invoiceCode = await s.createInvoiceFromPo(data, { duplicateFirst: duplicate });
+            // The same reference in small letters is tried as well: until CS-2579
+            // (Dec 2026) the supplier form compared references case-sensitively.
+            const references = [duplicate, duplicate.toLowerCase()];
+            expect(references[1], `"${duplicate}" has no capital letters to change`).not.toBe(duplicate);
+            const invoiceCode = await s.createInvoiceFromPo(data, { duplicateFirst: references });
+            expect(s.duplicateAttempts.length, 'the duplicate rehearsal did not run').toBe(references.length);
 
-            const first = s.lastDuplicateAttempt;
-            expect(first, 'the duplicate rehearsal did not run').toBeTruthy();
-
-            // S144 — the app must refuse a reference held by a BUYER-created invoice
-            // when a SUPPLIER creates one. If it passes, the cross-portal check does
-            // not exist, which is precisely what this scenario is here to find out.
-            expect(first.refused,
-                'the SAPP create form ACCEPTED a reference already held by the buyer-created invoice '
-                + `${duplicate} — duplicate validation does not span the two portals. `
-                + `Validations popup said: ${JSON.stringify(first.dialogText ?? '')}`)
-                .toBeTruthy();
-            // A silent block is a finding, not a pass: the scenario asks whether a
-            // validation is DISPLAYED.
-            expect(first.silent,
-                'the duplicate was refused SILENTLY on the SAPP create form — no validation was shown. '
-                + `Error-shaped text: ${JSON.stringify(first.errish ?? [])}`)
-                .toBeFalsy();
-            // Naming the collided invoice is what makes the message actionable, and it
-            // proves the app matched the RIGHT invoice rather than rejecting on any
-            // duplicate-ish condition.
-            expect(first.messages.join(' '),
-                `the SAPP validation names no existing invoice: ${JSON.stringify(first.messages)}`)
-                .toMatch(/Invoice-[A-Z]+-\d+-\d+/);
-            console.log(`[S144] SAPP creation refused the buyer-created reference`
-                + (first.collided ? ` — collided with ${first.collided}` : ''));
+            for (const [i, attempt] of s.duplicateAttempts.entries()) {
+                // S144 — the app must refuse a reference held by a BUYER-created invoice
+                // when a SUPPLIER creates one. If it passes, the cross-portal check does
+                // not exist, which is precisely what this scenario is here to find out.
+                expect(attempt.refused,
+                    `the SAPP create form ACCEPTED "${references[i]}" although the buyer-created invoice `
+                    + `holds ${duplicate}. Validations popup said: ${JSON.stringify(attempt.dialogText ?? '')}`)
+                    .toBeTruthy();
+                // A silent block is a finding, not a pass: the scenario asks whether a
+                // validation is DISPLAYED.
+                expect(attempt.silent,
+                    `"${references[i]}" was refused SILENTLY on the SAPP create form — no validation was shown. `
+                    + `Error-shaped text: ${JSON.stringify(attempt.errish ?? [])}`)
+                    .toBeFalsy();
+                // Naming the collided invoice is what makes the message actionable, and it
+                // proves the app matched the RIGHT invoice rather than rejecting on any
+                // duplicate-ish condition.
+                expect(attempt.messages.join(' '),
+                    `the SAPP validation names no existing invoice: ${JSON.stringify(attempt.messages)}`)
+                    .toMatch(/Invoice-[A-Z]+-\d+-\d+/);
+                console.log(`[S144] SAPP creation refused "${references[i]}"`
+                    + (attempt.collided ? ` — collided with ${attempt.collided}` : ''));
+            }
 
             expect(invoiceCode,
                 'the fresh reference did not produce an invoice, so there is nothing to review')

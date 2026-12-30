@@ -74,6 +74,33 @@ export class reportsActions {
         return this.page.locator(L.resultRows).count();
     }
 
+    /** Generate and return the rows the page loaded for its grid, one object per
+     *  row keyed by column name. (The grid itself only renders what is in view.) */
+    async generateAndReadRows() {
+        const resp = this.page.waitForResponse(r => /\/api\/capp\/reports\/.+isPivot=1/.test(r.url()),
+            { timeout: 120000 });
+        await this.page.locator(L.generateButton).first().click();
+        const { data } = await (await resp).json();
+        return data.slice(1);   // the first entry only describes the column types
+    }
+
+    /** Code, value and status of the invoices on the first listing page (newest
+     *  first). Rupee values only: the reports show every amount in INR. */
+    async readNewestInvoices() {
+        await this.page.goto(`${this.baseUrl}/invoices`, { waitUntil: 'domcontentloaded', timeout: 120000 });
+        await this.page.locator('tbody tr a').first().waitFor({ state: 'visible', timeout: 120000 });
+        await this.page.waitForTimeout(2000);
+        return this.page.evaluate(() => {
+            const heads = [...document.querySelectorAll('thead th')].map(h => h.innerText.trim());
+            const [code, value, status] = ['Code', 'Value', 'Status'].map(h => heads.indexOf(h));
+            return [...document.querySelectorAll('tbody tr')].map(tr => {
+                const td = [...tr.querySelectorAll('td')].map(c => c.innerText.trim());
+                return { code: td[code], shown: td[value], status: td[status],
+                    value: Number((td[value] || '').replace(/[₹,\s]/g, '')) };
+            }).filter(i => /^Invoice-/.test(i.code || '') && i.shown.startsWith('₹'));
+        });
+    }
+
     /**
      * Click Download and report what came back. Like the PO document, this may
      * arrive as a browser download OR as a new tab holding an S3 URL.
