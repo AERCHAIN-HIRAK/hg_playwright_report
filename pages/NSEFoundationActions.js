@@ -5240,8 +5240,10 @@ export class NSEFoundationActions {
      * invoice's own page makes the collision real by construction.
      */
     /**
-     * Reference ("INV-…") of the newest ACTIVE invoice of `supplierName`, read
-     * from the invoice listing - for scenario 126's deliberate duplicate.
+     * Reference ("INV-…") of the OLDEST ACTIVE invoice of `supplierName` on the
+     * first listing page - for scenario 126's deliberate duplicate. Not the newest:
+     * that one can belong to a test still running in another worker, which may
+     * cancel or reject it at any moment.
      *
      * The app only treats a reference as taken while its invoice is live. Reusing
      * the saved invoice's number broke whenever that invoice had been cancelled by
@@ -5262,7 +5264,7 @@ export class NSEFoundationActions {
             const [cCode, cSup, cStatus, cRef] = [col('Code'), col('Supplier Name'), col('Status'), col('Reference')];
             // Pending-review IS submitted (Capp Review workflow stage) — keep it.
             const dead = /^(cancel|reject|draft)/i;
-            for (const tr of document.querySelectorAll('tbody tr')) {
+            for (const tr of [...document.querySelectorAll('tbody tr')].reverse()) {
                 const td = [...tr.querySelectorAll('td')].map(x => (x.innerText || '').trim());
                 if (!td[cSup]?.includes(supplier.slice(0, 15))) continue;
                 if (dead.test(td[cStatus] || '') || !/^INV-/.test(td[cRef] || '')) continue;

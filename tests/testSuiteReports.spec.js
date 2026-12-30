@@ -80,23 +80,32 @@ test('the E2E reports show the same Invoice Value as the invoice listing @Report
     const r = new reportsActions(page);
     await page.setViewportSize({ width: 1800, height: 900 });
 
-    const invoices = await r.readNewestInvoices();
-    const reported = new Map();
-    for (const name of ['E2E Report_Capital Commitment', 'E2E Report (Non-PO Based)']) {
-        await r.openReport(name);
-        await r.setDateRangeMonths(1);
-        const rows = (await r.generateAndReadRows()).filter(row => row['Invoice No']);
-        console.log(`[CS2616] ${name}: ${rows.length} invoice rows in the last month`);
-        for (const row of rows) reported.set(row['Invoice No'], Number(row['Invoice Value'] || 0));
+    const compare = async () => {
+        const invoices = await r.readNewestInvoices();
+        const reported = new Map();
+        for (const name of ['E2E Report_Capital Commitment', 'E2E Report (Non-PO Based)']) {
+            await r.openReport(name);
+            await r.setDateRangeMonths(1);
+            const rows = (await r.generateAndReadRows()).filter(row => row['Invoice No']);
+            console.log(`[CS2616] ${name}: ${rows.length} invoice rows in the last month`);
+            for (const row of rows) reported.set(row['Invoice No'], Number(row['Invoice Value'] || 0));
+        }
+
+        // A draft, or an invoice raised while the reports load, may not be in them.
+        const compared = invoices.filter(i => reported.has(i.code));
+        console.log(`[CS2616] compared ${compared.length} of the ${invoices.length} newest invoices: `
+            + compared.map(i => `${i.code} (${i.status}) ${i.value}`).join(', '));
+        expect(compared.length, 'too few of the newest invoices are in the reports to compare').toBeGreaterThanOrEqual(5);
+        return compared.filter(i => Math.abs(reported.get(i.code) - i.value) > 0.01)
+            .map(i => `${i.code} (${i.status}): listing ${i.value}, report ${reported.get(i.code)}`);
+    };
+
+    let wrong = await compare();
+    if (wrong.length) {
+        // Another worker's test may have edited an invoice between the two reads. A
+        // real mismatch is still there when everything is read again.
+        console.log(`[CS2616] differs, reading again: ${wrong.join('; ')}`);
+        wrong = await compare();
     }
-
-    // A draft, or an invoice raised while the reports load, may not be in them.
-    const compared = invoices.filter(i => reported.has(i.code));
-    console.log(`[CS2616] compared ${compared.length} of the ${invoices.length} newest invoices: `
-        + compared.map(i => `${i.code} (${i.status}) ${i.value}`).join(', '));
-    expect(compared.length, 'too few of the newest invoices are in the reports to compare').toBeGreaterThanOrEqual(5);
-
-    const wrong = compared.filter(i => Math.abs(reported.get(i.code) - i.value) > 0.01)
-        .map(i => `${i.code} (${i.status}): listing ${i.value}, report ${reported.get(i.code)}`);
     expect(wrong, 'the report and the invoice listing disagree on these invoices').toEqual([]);
 });

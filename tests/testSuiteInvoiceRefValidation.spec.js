@@ -97,13 +97,6 @@ test.describe.serial('Invoice — reference validation (CAPP)', () => {
         await page.setViewportSize({ width: 1800, height: 900 });
         await a.openApp(data);
 
-        // Read the collision off the SAVED INVOICE itself, not the data file's
-        // generated counter — see readSavedInvoiceNumber for why that counter lies.
-        // ...and from an ACTIVE invoice of the same supplier: a cancelled invoice's
-        // reference is free to reuse, so it is no duplicate (see the helper).
-        // Read BEFORE the chain: it is cheap, and fails fast if none exists.
-        duplicate = await a.readActiveInvoiceReference(data, data.sourcing.supplierSearch);
-
         // A fresh PO, received in full and with nothing invoiced. The submit below
         // is always REFUSED, so the PO is never consumed. S126_PO_CODE / S126_PO_ID
         // skip the build and reuse a known PO for a quick rerun — it must be under
@@ -117,11 +110,13 @@ test.describe.serial('Invoice — reference validation (CAPP)', () => {
             delete saved.savedGrn;
             fs.writeFileSync(fixturePath(), JSON.stringify(saved, null, 4) + '\n');
         } else {
-            // readActiveInvoiceReference leaves us on a v3 invoice page; the chain
-            // starts with the v4 CXO tab, which only exists on the app home.
-            await a.openApp(data);
             await buildToGrnViaCapp(a, data);
         }
+        // The collision is read off an ACTIVE invoice of the same supplier: a cancelled
+        // invoice's reference is free to reuse, so it is no duplicate (see the helper).
+        // Read only now, right before it is used: during the ~20 min build another
+        // worker's test could cancel or reject the invoice it was read from.
+        duplicate = await a.readActiveInvoiceReference(data, data.sourcing.supplierSearch);
         console.log(`[S126] using PO ${po?.code ?? '(freshly built)'}, deliberately re-using invoice number "${duplicate}"`);
 
         // Create a second invoice against that PO, from CAPP.
