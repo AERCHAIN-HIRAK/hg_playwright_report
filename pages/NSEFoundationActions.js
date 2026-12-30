@@ -9729,9 +9729,45 @@ export class NSEFoundationActions {
         await this._selectAcById('Currency', inv.currency, { waitEnabledMs: 15000 });
         await this._selectIfEmptyAndEnabled('Payment Spoc', inv.paymentSpoc);
         await this._selectIfEmptyAndEnabled('Payment Terms', inv.paymentTerms);
+        await this.selectNonPoYesNo('Is Goods/Services Received', inv.goodsServicesReceived);
+        // "Yes" makes the GRN/SRN Attachment mandatory.
+        if (inv.goodsServicesReceived === 'Yes') await this.uploadNonPoGrnAttachment(data);
+        await this.selectNonPoYesNo('Is Retention Required', inv.retentionRequired);
 
         this.nonPoAutoFilled = await this.reportNonPoAutoFilled(['Company', 'Billing Address']);
         console.log('[NONPO] invoice details filled');
+    }
+
+    /** Answer a mandatory Yes/No dropdown on the Non-PO template: "Is Goods/Services
+     *  Received" (UAT build of 2026-12-24) and "Is Retention Required" (first seen
+     *  2026-12-30). Found by accessible name. "Yes" also accepts a plain "Y", the
+     *  style RPT Flag uses. */
+    async selectNonPoYesNo(label, value) {
+        const field = this.page.getByRole('textbox', { name: label }).filter({ visible: true }).first();
+        await field.scrollIntoViewIfNeeded();
+        await field.click();
+        const opts = this.page.locator(L.muiAcOption);
+        await opts.first().waitFor({ state: 'visible', timeout: 120000 });
+        const texts = (await opts.allInnerTexts()).map(t => t.trim());
+        const want = value.toLowerCase();
+        const idx = texts.findIndex(t => [want, want[0]].includes(t.toLowerCase()));
+        expect(idx, `"${label}" has no "${value}" option. Offered: ${JSON.stringify(texts)}`)
+            .toBeGreaterThanOrEqual(0);
+        await opts.nth(idx).click();
+        await expect(field, `"${label}" did not keep the chosen answer`).toHaveValue(texts[idx]);
+        console.log(`[NONPO] ${label} → "${texts[idx]}"`);
+    }
+
+    /** Attach the invoice PDF as the GRN/SRN Attachment. The form has several file
+     *  inputs, so this one is scoped to its own field. */
+    async uploadNonPoGrnAttachment(data) {
+        const filePath = path.resolve(data.invoice.documentPath);
+        const field = this.page.locator('.header-field-wrapper').filter({ hasText: 'GRN/SRN Attachment' }).first();
+        await field.locator('input[type=file]').setInputFiles(filePath);
+        // The field shows a paper-clip badge with the file count, not the file name.
+        await expect(field.locator('.MuiBadge-root').first(), 'the GRN/SRN Attachment field does not show 1 uploaded file')
+            .toHaveText('1');
+        console.log(`[NONPO] GRN/SRN Attachment → ${path.basename(filePath)}`);
     }
 
     // ── Vendor Type / RPT FLag autopopulation (sheet scenarios 73-80) ────────
@@ -10348,7 +10384,13 @@ export class NSEFoundationActions {
     async reviewAdvance() {
         await this.page.locator(`xpath=${L.invoiceReviewBtn}`).first().click({ timeout: 120000 });
         await this.page.waitForURL(/\/advances\/\d+\/edit/, { timeout: 120000 });
-        await this.page.waitForTimeout(3000);
+        // The form renders empty and fills in later; submitting before that flags
+        // every field as mandatory (2026-12-30).
+        for (const name of ['Company', 'Supplier', 'Payment Spoc']) {
+            await expect(this.page.getByRole('textbox', { name: `* ${name}`, exact: true }).first(),
+                `the advance's ${name} never loaded on the Review form`).toHaveValue(/\S/, { timeout: 120000 });
+        }
+        await this.page.waitForTimeout(2000);
         await this._clickVisibleSubmit();
         // No Workflow Summary on this build; confirm it if one appears.
         if (await this._workflowSummaryDialog().waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false)) {

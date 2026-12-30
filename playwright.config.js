@@ -9,13 +9,15 @@ process.env.PW_WORKERS = process.env.PW_WORKERS ?? '4';
 // `teardown` of the login projects: Playwright starts it once every suite that
 // depends on them has finished, passed or failed. When particular files or tests
 // are asked for it is an ordinary project, so it only runs if it was asked for.
+// testSuiteBudgetShortClose (S60) shares that last slot: it checks exact changes in
+// the Actual Spend of the budget every other suite also spends from.
 // Decided once, in the main process; workers inherit the answer.
 const NARROWING = /^(-g|--grep|--grep-invert|--project|--last-failed|--only-changed|--shard|--test-list|--no-deps|--ui.*|-G)(=|$)/;
 const testArgs = process.argv.slice(process.argv.indexOf('test') + 1);
 process.env.PW_FULL_RUN = process.env.PW_FULL_RUN ?? (process.argv.includes('test')
   && !testArgs.some(a => NARROWING.test(a) || /(spec|setup|tests\/|testSuite)/.test(a)) ? '1' : '0');
 const LAST = process.env.PW_FULL_RUN === '1';
-const teardown = LAST ? { teardown: 'rfx-repeated-approver' } : {};
+const teardown = LAST ? { teardown: 'run-last' } : {};
 
 export default defineConfig({
 
@@ -101,7 +103,7 @@ export default defineConfig({
     {
       name: 'tests',
       // Exclude the NSE Foundation + Supplier specs — they have their own login
-      testMatch: /testSuite(?!NSEFhappyPATHS|CxoInvoice|NsefCXOtest|IntakeNegative|IntakeListing|NSETracksHotfixes|RFXtests|SupplierPortal|allmodulesrejectedit|InvoiceDisputed|ModuleListings|CrossModuleDocs|Requisition|ActivityTimeline|RFXAnalysis|SaveEditSubmit|Dashboard|SupplierOnboarding|PurchaseOrder|InvoiceAckRules|CxoClone|QaClarified|Reports|AuctionFlow|AllReports|ShortClose|DoubleSubmit|RfxEvaluation|InvoiceVendorRpt|PrEdit|PrcView|SupplierIfsc|GrnCancel|InvoiceMsme|PoAmendBudget|RfxCollab|InvoiceCancel|AdvancePayments|Attachments|InvoiceCancelGrn|AwardJustification|InvoiceRefValidation|RejectedNotPending|CxoRevertPartialBudget|IntakePartialRfxReuse|CxoTwoIntakePayments|AwardCancelReaward|IntakeBulkUpload|IntakeOverQtyRfx|IntakeDoubleTabRfx|AwardAttachmentCarry|PoRejectEditPrc|PrCloneBudget|ShortCloseBudget|InvoiceTaxQtyWorkflow|InvoicePartialQtyMatching|InvoiceDuplicateRefCrossPortal|SupplierEditAccess|PoCancelPrcReconvert|CxoCancelBudgetRelease|IntakeTwoAddressRfx|SummaryCarryForward|PaymentEdgeCases|AdvanceEdgeCases|CxoEdgeCases|SupplierBlock|IntakeAmendAfterRfx|IntakeOverCxoValue|IntakeCxoState|PoGrnEdgeCases|PoInwardMatching|CreditNote|SupplierEdgeCases|RfxTwoAddressAward|RfxRepeatedApprover).*\.spec\.js/,
+      testMatch: /testSuite(?!NSEFhappyPATHS|CxoInvoice|NsefCXOtest|IntakeNegative|IntakeListing|NSETracksHotfixes|RFXtests|SupplierPortal|allmodulesrejectedit|InvoiceDisputed|ModuleListings|CrossModuleDocs|Requisition|ActivityTimeline|RFXAnalysis|SaveEditSubmit|Dashboard|SupplierOnboarding|PurchaseOrder|InvoiceAckRules|CxoClone|QaClarified|Reports|AuctionFlow|AllReports|ShortClose|DoubleSubmit|RfxEvaluation|InvoiceVendorRpt|PrEdit|PrcView|SupplierIfsc|GrnCancel|InvoiceMsme|PoAmendBudget|RfxCollab|InvoiceCancel|AdvancePayments|Attachments|InvoiceCancelGrn|AwardJustification|InvoiceRefValidation|RejectedNotPending|CxoRevertPartialBudget|IntakePartialRfxReuse|CxoTwoIntakePayments|AwardCancelReaward|IntakeBulkUpload|IntakeOverQtyRfx|IntakeDoubleTabRfx|AwardAttachmentCarry|PoRejectEditPrc|PrCloneBudget|BudgetShortClose|InvoiceTaxQtyWorkflow|InvoicePartialQtyMatching|InvoiceDuplicateRefCrossPortal|SupplierEditAccess|PoCancelPrcReconvert|CxoCancelBudgetRelease|IntakeTwoAddressRfx|SummaryCarryForward|PaymentEdgeCases|AdvanceEdgeCases|CxoEdgeCases|SupplierBlock|IntakeAmendAfterRfx|IntakeOverCxoValue|IntakeCxoState|PoGrnEdgeCases|PoInwardMatching|CreditNote|SupplierEdgeCases|RfxTwoAddressAward|RfxRepeatedApprover).*\.spec\.js/,
       use: {
         storageState: 'auth.json',
       },
@@ -116,7 +118,7 @@ export default defineConfig({
 
     {
       name: 'nsef-tests',
-      testMatch: /testSuite(NSEFhappyPATHS|CxoInvoice|NsefCXOtest|IntakeNegative|IntakeListing|NSETracksHotfixes|RFXtests|allmodulesrejectedit|InvoiceDisputed|ModuleListings|CrossModuleDocs|Requisition|ActivityTimeline|RFXAnalysis|SaveEditSubmit|Dashboard|SupplierOnboarding|PurchaseOrder|InvoiceAckRules|CxoClone|QaClarified|Reports|AuctionFlow|AllReports|ShortClose|DoubleSubmit|RfxEvaluation|InvoiceVendorRpt|PrEdit|PrcView|SupplierIfsc|GrnCancel|InvoiceMsme|PoAmendBudget|RfxCollab|InvoiceCancel|AdvancePayments|Attachments|InvoiceCancelGrn|AwardJustification|InvoiceRefValidation|RejectedNotPending|CxoRevertPartialBudget|IntakePartialRfxReuse|CxoTwoIntakePayments|AwardCancelReaward|IntakeBulkUpload|IntakeOverQtyRfx|IntakeDoubleTabRfx|AwardAttachmentCarry|PoRejectEditPrc|PrCloneBudget|ShortCloseBudget|InvoicePartialQtyMatching|SupplierEditAccess|PoCancelPrcReconvert|CxoCancelBudgetRelease|IntakeTwoAddressRfx|SummaryCarryForward|PaymentEdgeCases|AdvanceEdgeCases|CxoEdgeCases|SupplierBlock|IntakeAmendAfterRfx|IntakeOverCxoValue|IntakeCxoState|PoGrnEdgeCases|PoInwardMatching|CreditNote|SupplierEdgeCases|RfxTwoAddressAward)\.spec\.js/,
+      testMatch: /testSuite(NSEFhappyPATHS|CxoInvoice|NsefCXOtest|IntakeNegative|IntakeListing|NSETracksHotfixes|RFXtests|allmodulesrejectedit|InvoiceDisputed|ModuleListings|CrossModuleDocs|Requisition|ActivityTimeline|RFXAnalysis|SaveEditSubmit|Dashboard|SupplierOnboarding|PurchaseOrder|InvoiceAckRules|CxoClone|QaClarified|Reports|AuctionFlow|AllReports|ShortClose|DoubleSubmit|RfxEvaluation|InvoiceVendorRpt|PrEdit|PrcView|SupplierIfsc|GrnCancel|InvoiceMsme|PoAmendBudget|RfxCollab|InvoiceCancel|AdvancePayments|Attachments|InvoiceCancelGrn|AwardJustification|InvoiceRefValidation|RejectedNotPending|CxoRevertPartialBudget|IntakePartialRfxReuse|CxoTwoIntakePayments|AwardCancelReaward|IntakeBulkUpload|IntakeOverQtyRfx|IntakeDoubleTabRfx|AwardAttachmentCarry|PoRejectEditPrc|PrCloneBudget|InvoicePartialQtyMatching|SupplierEditAccess|PoCancelPrcReconvert|CxoCancelBudgetRelease|IntakeTwoAddressRfx|SummaryCarryForward|PaymentEdgeCases|AdvanceEdgeCases|CxoEdgeCases|SupplierBlock|IntakeAmendAfterRfx|IntakeOverCxoValue|IntakeCxoState|PoGrnEdgeCases|PoInwardMatching|CreditNote|SupplierEdgeCases|RfxTwoAddressAward)\.spec\.js/,
       // Reuse the one-time NSEF login captured by nsef-setup.
       use: {
         storageState: 'auth.nsef.json',
@@ -137,8 +139,12 @@ export default defineConfig({
     }] : []),
 
     {
-      name: 'rfx-repeated-approver',
-      testMatch: /testSuiteRfxRepeatedApprover\.spec\.js/,
+      // One worker, files in alphabetical order: S60 (BudgetShortClose) first, then
+      // RfxRepeatedApprover, which must stay last. Do not split these into two
+      // chained teardown projects: Playwright 1.58 then silently runs neither.
+      name: 'run-last',
+      testMatch: /testSuite(BudgetShortClose|RfxRepeatedApprover)\.spec\.js/,
+      workers: 1,
       use: {
         storageState: 'auth.nsef.json',
       },

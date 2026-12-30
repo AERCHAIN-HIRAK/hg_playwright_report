@@ -1,5 +1,4 @@
 import { test, expect } from '@playwright/test';
-import { RESERVED_CODES } from '../pages/reservedRecords';
 import { NSEFoundationActions } from '../pages/NSEFoundationActions';
 import { SupplierPortalActions } from '../pages/SupplierPortalActions';
 import { buildToGrnViaSapp } from '../pages/chainBuilders';
@@ -41,14 +40,10 @@ import { fixturePath } from '../pages/fixturePath';
 // ── PRECONDITION: a PO owned by the portal supplier, Inward Required = Yes,
 //    with an Inwarded GRN and NO invoice yet.
 //
-// This is DISCOVERED, not pinned. The first run adopted PO-NSEFN-26-318 and the
-// whole test took 2.0 min against ~35 min to build a chain from CXO — but that
-// run also CONSUMED the PO, so a pinned id works exactly once. Instead the SAPP
-// listing is scanned for a PO the supplier has not yet accepted (an unaccepted PO
-// cannot carry an invoice), and each candidate is confirmed on the CAPP side to
-// be invoice-free and Inward Required = Yes before it is adopted. When no
-// candidate qualifies it falls back to the full chain build, so the test stays
-// runnable either way.
+// The test BUILDS this PO itself (~18 min from CXO). It used to scan the SAPP
+// listing for any un-invoiced PO, but with parallel workers such a PO can belong
+// to a test that is still running: on 2026-12-24 it invoiced S60's PO and both
+// tests failed. Nothing on the PO says who is using it, so the scan was removed.
 //
 // ── MERGED WITH S126(b) / S127 (2026-11-24) ─────────────────────────────────
 // testSuiteInvoiceReviewValidation built its own SAPP chain just to reach a
@@ -58,10 +53,9 @@ import { fixturePath } from '../pages/fixturePath';
 //   2  S127       review edit: 255-char Subject refused (form then discarded)
 //   3  S126/S143  review re-entry: buyer reference refused on the edit
 //
-// S143_PO_CODE + S143_PO_ID pin a specific PO and skip discovery;
-// S143_FRESH_CHAIN=1 forces the chain build.
+// S143_PO_CODE + S143_PO_ID pin a specific, unused PO and skip the chain build.
 //
-// Re-using data.savedPurchaseOrder is NOT an option and discovery rejects it: a
+// Re-using data.savedPurchaseOrder is NOT an option: a
 // PO that already carries an invoice hits the known "2nd invoice sends the full
 // PO qty" bug, whose symptom is indistinguishable from a validation refusal
 // (S126b, 2026-09-08). The adopted PO must be invoice-free.
@@ -102,83 +96,6 @@ async function readPoLineRow(page) {
 
 const num = (v) => parseFloat(String(v ?? '').replace(/,/g, '')) || 0;
 
-/**
- * Find a PO the portal supplier can still invoice against — a CLEAN SLATE:
- * Inward Required = Yes, Invoice Quantity 0 and Inward Quantity 0, so this test
- * owns the whole PO and builds its own GRN.
- *
- * The qualification is NUMERIC, read off the line-item grid. An earlier version
- * asked whether an "Invoice-<code>" string appeared anywhere on the PO page, and
- * that is simply wrong: probed 2026-09-23, PO-NSEFN-26-328 / -325 / -324 / -323 /
- * -322 / -321 / -319 all render NO invoice code at all while their Invoice
- * Quantity reads 100 of 100. A text guard would have adopted a fully-invoiced PO
- * and walked straight into the "2nd invoice sends the full PO qty" bug, whose
- * symptom is indistinguishable from the validation refusal this test asserts.
- *
- * Returns { code, id } or null, in which case the caller builds a fresh chain.
- */
-async function findReusablePo(page, shellUrl, max = 8) {
-    await page.goto(`${shellUrl}/purchase-orders`, { waitUntil: 'domcontentloaded', timeout: 120000 });
-    await page.waitForTimeout(12000);
-    const codes = await page.evaluate(() => {
-        const out = [];
-        for (const tr of document.querySelectorAll('tr')) {
-            const t = (tr.innerText || '').replace(/\s+/g, ' ').trim();
-            const m = t.match(/PO-[A-Z]+-\d+-\d+/);
-            // Cancelled/Completed/Short Closed POs can never take another invoice.
-            if (m && !/Cancelled|Completed|Short Closed/.test(t)) out.push(m[0]);
-        }
-        return out;
-    }).then(c => c.filter(code => !RESERVED_CODES.includes(code)));   // pinned by other tests
-    console.log(`[S143] discovery — ${codes.length} open PO(s) on the SAPP listing`);
-
-    for (const code of codes.slice(0, max)) {
-        const cell = page.locator(`xpath=//*[normalize-space(text())='${code}']`).first();
-        if (!(await cell.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false))) continue;
-        await cell.click().catch(() => {});
-        const opened = await page.waitForURL(/\/purchase-orders\/\d+/, { timeout: 20000 })
-            .then(() => true).catch(() => false);
-        if (opened) {
-            await page.waitForTimeout(5000);
-            const id = (page.url().match(/purchase-orders\/(\d+)/) || [])[1];
-            if (id) {
-                // The SAPP page cannot answer this — the invoice/inward columns live
-                // on the CAPP view — so probe it in a throwaway tab.
-                const probe = await page.context().newPage();
-                // Same width as the main page: the PO grid only renders the columns
-                // that fit, and at the default 1280px Invoice Quantity was not in the
-                // DOM at all - read as 0, so PO-NSEFN-26-411 (100 invoiced) was taken
-                // as a clean slate (full run 2026-10-06).
-                await probe.setViewportSize({ width: 1800, height: 900 });
-                let hit = null;
-                try {
-                    await probe.goto(`${CAPP_BASE}/purchase-orders/${id}`,
-                        { waitUntil: 'domcontentloaded', timeout: 90000 });
-                    await probe.waitForTimeout(10000);
-                    const txt = (await probe.locator('body').innerText()).replace(/\s+/g, ' ');
-                    const row = await readPoLineRow(probe) || {};
-                    const inwardReq = /Inward Required Yes/.test(txt);
-                    const invQty = num(row.line_items_invoice_quantity);
-                    const inwQty = num(row.line_items_inward_quantity);
-                    // A column that is NOT rendered is unknown, never 0.
-                    const read = 'line_items_invoice_quantity' in row && 'line_items_inward_quantity' in row;
-                    const clean = read && txt.includes(code) && inwardReq && invQty === 0 && inwQty === 0;
-                    console.log(`[S143] discovery — ${code} (id ${id}): inwardRequired=${inwardReq} `
-                        + `invoiceQty=${read ? invQty : 'not rendered'} inwardQty=${read ? inwQty : 'not rendered'} → ${clean ? 'CLEAN SLATE' : 'skip'}`);
-                    if (clean) hit = { code, id };
-                } finally {
-                    await probe.close().catch(() => {});
-                }
-                if (hit) return hit;
-            }
-        }
-        await page.goto(`${shellUrl}/purchase-orders`, { waitUntil: 'domcontentloaded', timeout: 120000 });
-        await page.waitForTimeout(8000);
-    }
-    console.log('[S143] discovery — no clean-slate PO found');
-    return null;
-}
-
 let dataSnapshot = null;
 
 test.describe.serial('Invoice — duplicate reference across portals + review-stage validations (S143/S144 + S126/S127, one chain)', () => {
@@ -194,7 +111,7 @@ test.describe.serial('Invoice — duplicate reference across portals + review-st
     test('a buyer-created reference is refused on the SAPP create form, then a fresh one creates the invoice '
         + '@Invoice @Validation @Supplier @S143 @S144',
         async ({ page }) => {
-            // The fast path is ~20 min; a full chain build is ~50.
+            // ~20 min normally; up to ~50 on a slow UAT.
             test.setTimeout(3600000);
 
             const a = new NSEFoundationActions(page);
@@ -208,30 +125,25 @@ test.describe.serial('Invoice — duplicate reference across portals + review-st
             const pinned = process.env.S143_PO_CODE && process.env.S143_PO_ID
                 ? { code: process.env.S143_PO_CODE, id: process.env.S143_PO_ID }
                 : null;
-            const reusable = process.env.S143_FRESH_CHAIN ? null
-                : pinned || await findReusablePo(page, s.getSupplierConfig().shellUrl);
-
-            if (!reusable) {
-                console.log('[S143] no reusable PO — building the full chain from CXO (~35 min)');
-                await a.openApp(data);
+            if (!pinned) {
+                console.log('[S143] building the full chain from CXO (~18 min)');
                 await buildToGrnViaSapp(a, s, data);
             } else {
-                adoptPurchaseOrder(reusable.code, reusable.id);
+                adoptPurchaseOrder(pinned.code, pinned.id);
 
-                // Guard the adoption even when it came from discovery: a pinned pair
-                // can be stale, and sending every step below at the wrong PO would
-                // surface much later as an unrelated-looking refusal.
+                // A pinned pair can be stale, and sending every step below at the wrong PO
+                // would surface much later as an unrelated-looking refusal.
                 await a.openSavedPurchaseOrder(data);
                 const poText = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
                 expect(poText,
-                    `CAPP /purchase-orders/${reusable.id} does not show ${reusable.code} — the id is `
-                    + 'stale; clear S143_PO_CODE/S143_PO_ID or run with S143_FRESH_CHAIN=1')
-                    .toContain(reusable.code);
+                    `CAPP /purchase-orders/${pinned.id} does not show ${pinned.code} — the id is `
+                    + 'stale; clear S143_PO_CODE/S143_PO_ID')
+                    .toContain(pinned.code);
                 // NUMERIC, not textual — the PO page renders no invoice code even when
-                // the line is fully invoiced (see findReusablePo).
+                // the line is fully invoiced (see readPoLineRow).
                 const row = await readPoLineRow(page) || {};
                 expect(num(row.line_items_invoice_quantity),
-                    `${reusable.code} already has invoiced quantity — the "2nd invoice sends the full PO `
+                    `${pinned.code} already has invoiced quantity — the "2nd invoice sends the full PO `
                     + 'qty" bug would masquerade as a validation refusal')
                     .toBe(0);
 
