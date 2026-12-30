@@ -1,3 +1,4 @@
+import { expect } from '@playwright/test';
 // Shared wait helpers.
 
 /**
@@ -158,4 +159,24 @@ export async function waitForNetworkQuiet(page, { quietMs = 1000, maxMs = 120000
         .map(([r, t]) => `${r.method()} ${r.url().replace(/\?.*/, "")} (${Math.round((Date.now() - t) / 1000)}s)`);
     console.log(`[NET] ${tag} still busy after ${maxMs / 1000}s — continuing. Open: ${open.join(", ") || "none"}`);
     return false;
+}
+
+/** Review edit form: answer the mandatory "Is Retention Required" with "No" when it
+ *  is blank. Supplier-created invoices arrive that way, because the supplier's own
+ *  form has no such field (2026-12-30); an existing answer is left alone. */
+export async function answerBlankRetention(page, tag = 'INV') {
+    const field = page.getByRole('textbox', { name: 'Is Retention Required' }).filter({ visible: true }).first();
+    if (!await field.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false)) {
+        console.log(`[${tag}] review form has no Is Retention Required field`);
+        return;
+    }
+    for (let i = 0; i < 8; i++) {           // a saved answer loads late
+        if ((await field.inputValue()).trim()) return;
+        await page.waitForTimeout(1000);
+    }
+    await field.scrollIntoViewIfNeeded();
+    await field.click();
+    await page.getByRole('option', { name: 'No', exact: true }).first().click();
+    await expect(field).toHaveValue('No');
+    console.log(`[${tag}] review form: Is Retention Required → "No"`);
 }

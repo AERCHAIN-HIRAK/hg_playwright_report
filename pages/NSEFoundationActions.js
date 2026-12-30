@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { waitForEditorFocus, serverToday, waitForInvoiceExtraction, trackNetwork, waitForNetworkQuiet } from './waitHelpers';
+import { waitForEditorFocus, serverToday, waitForInvoiceExtraction, answerBlankRetention, trackNetwork, waitForNetworkQuiet } from './waitHelpers';
 import { NSEFoundation_Locators as L } from './NSEFoundationLocators';
 import { intakeCreate_Locators as IL } from './allLocators';
 import { PDFParse } from 'pdf-parse';
@@ -5224,6 +5224,8 @@ export class NSEFoundationActions {
         }
         await num.fill(String(value));
         await this.page.waitForTimeout(600);
+        // The form must keep it as typed, or the check runs on another reference.
+        await expect(num).toHaveValue(String(value));
         console.log(`[INV] Invoice Number set to "${value}" (deliberate duplicate)`);
     }
 
@@ -6996,6 +6998,7 @@ export class NSEFoundationActions {
     async setInvoiceGeneralDetailsNo() {
         await this._selectAutocompleteNo(L.invoicePeriodBasedField, 'Period based Invoicing');
         await this._selectAutocompleteNo(L.invoiceExtraBillingField, 'Extra billing');
+        await this.selectInvoiceYesNo('Is Retention Required', 'No');
     }
 
     // FIX → Item Matching popup → Add GRN (the PO's GRN) → Submit
@@ -7130,6 +7133,7 @@ export class NSEFoundationActions {
             return false;
         }
         await this.page.waitForTimeout(2500);
+        await answerBlankRetention(this.page, tag);
 
         if (rematchGrn) {
             await this.matchGrnInItemMatching();
@@ -9729,20 +9733,20 @@ export class NSEFoundationActions {
         await this._selectAcById('Currency', inv.currency, { waitEnabledMs: 15000 });
         await this._selectIfEmptyAndEnabled('Payment Spoc', inv.paymentSpoc);
         await this._selectIfEmptyAndEnabled('Payment Terms', inv.paymentTerms);
-        await this.selectNonPoYesNo('Is Goods/Services Received', inv.goodsServicesReceived);
+        await this.selectInvoiceYesNo('Is Goods/Services Received', inv.goodsServicesReceived);
         // "Yes" makes the GRN/SRN Attachment mandatory.
         if (inv.goodsServicesReceived === 'Yes') await this.uploadNonPoGrnAttachment(data);
-        await this.selectNonPoYesNo('Is Retention Required', inv.retentionRequired);
+        await this.selectInvoiceYesNo('Is Retention Required', inv.retentionRequired);
 
         this.nonPoAutoFilled = await this.reportNonPoAutoFilled(['Company', 'Billing Address']);
         console.log('[NONPO] invoice details filled');
     }
 
-    /** Answer a mandatory Yes/No dropdown on the Non-PO template: "Is Goods/Services
-     *  Received" (UAT build of 2026-12-24) and "Is Retention Required" (first seen
-     *  2026-12-30). Found by accessible name. "Yes" also accepts a plain "Y", the
+    /** Answer a mandatory Yes/No dropdown on the invoice form: "Is Goods/Services
+     *  Received" (Non-PO only, UAT build of 2026-12-24) and "Is Retention Required"
+     *  (PO and Non-PO, first seen 2026-12-30). Found by accessible name. "Yes" also accepts a plain "Y", the
      *  style RPT Flag uses. */
-    async selectNonPoYesNo(label, value) {
+    async selectInvoiceYesNo(label, value) {
         const field = this.page.getByRole('textbox', { name: label }).filter({ visible: true }).first();
         await field.scrollIntoViewIfNeeded();
         await field.click();
@@ -9755,7 +9759,7 @@ export class NSEFoundationActions {
             .toBeGreaterThanOrEqual(0);
         await opts.nth(idx).click();
         await expect(field, `"${label}" did not keep the chosen answer`).toHaveValue(texts[idx]);
-        console.log(`[NONPO] ${label} → "${texts[idx]}"`);
+        console.log(`[INV] ${label} → "${texts[idx]}"`);
     }
 
     /** Attach the invoice PDF as the GRN/SRN Attachment. The form has several file

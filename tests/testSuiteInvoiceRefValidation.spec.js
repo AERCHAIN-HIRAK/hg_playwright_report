@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { NSEFoundationActions } from '../pages/NSEFoundationActions';
 import data from '../pages/NSEFoundationData.json';
 import fs from 'fs';
-import path from 'path';
+import { fixturePath } from '../pages/fixturePath';
 import { snapshotFixtures, restoreFixtures } from '../pages/fixtureGuard';
 import { buildToGrnViaCapp } from '../pages/chainBuilders';
 
@@ -39,13 +39,56 @@ import { buildToGrnViaCapp } from '../pages/chainBuilders';
 // accepted the test fails loudly, because that is the defect this looks for.
 // ─────────────────────────────────────────────────────────────────────────────
 
-test.describe('Invoice — reference validation (CAPP)', () => {
+// Serial: the letter-case test reuses the PO the first test built.
+test.describe.serial('Invoice — reference validation (CAPP)', () => {
 
     // The chain rewrites savedCxo/savedPurchaseOrder/... in NSEFoundationData.json;
     // put them back so later suites still see their own records.
     let dataSnapshot = null;
+    let duplicate = null;   // reference of an active invoice, shared by both tests
+    let po = null;          // null = the PO the first test built and saved
     test.beforeAll(() => { dataSnapshot = snapshotFixtures(); });
     test.afterAll(() => { restoreFixtures(dataSnapshot, { tag: 'S126' }); });
+
+    /** Raise an otherwise valid invoice on the PO under `reference` and check the
+     *  app refuses it with a message naming the invoice it collides with. */
+    const expectReferenceRefused = async (a, reference, tag) => {
+        await a.openSavedPurchaseOrder(data, po);
+        await a.clickPoCreateInvoice();
+        await a.submitSelectPoItemsForInvoice();
+        await a.confirmInvoiceCreation();
+        await a.uploadInvoiceDocument(data);
+
+        // Fill the header NORMALLY first — fillInvoiceDetails does the Invoice
+        // Number *and* the mandatory Invoice Date. Setting only the number left
+        // the date empty, and the submit was then refused for "Invoice Date is
+        // Mandatory" (observed 2026-09-07) — a refusal that has nothing to do
+        // with the duplicate reference and would have been scored as one.
+        await a.fillInvoiceDetails(data);
+        await a.fillInvoiceNumberExactly(reference);
+        await a.setInvoiceGeneralDetailsNo();
+        // Match the GRN exactly as a normal invoice does, so the ONLY thing wrong
+        // with this invoice is the duplicate reference — any other refusal would
+        // be indistinguishable from the one this test is trying to observe.
+        await a.matchGrnInItemMatching();
+
+        const result = await a.submitInvoiceExpectingDuplicateRejection();
+
+        expect(result.refused, `the duplicate reference "${reference}" was accepted`).toBeTruthy();
+        // A silent block is a real finding, not a pass: the scenario says a
+        // VALIDATION is displayed, so name it rather than letting it slide.
+        expect(result.silent,
+            `"${reference}" was refused SILENTLY — the invoice stayed on /invoices/new with no `
+            + `validation message. Error-shaped text found: ${JSON.stringify(result.errish ?? [])}`)
+            .toBeFalsy();
+        // The message must name the invoice it collided with — that is what makes it
+        // actionable, and it proves the app matched against the RIGHT invoice
+        // rather than just rejecting on any duplicate-ish condition.
+        expect(result.messages.join(' '),
+            `the duplicate validation does not reference an existing invoice code: ${JSON.stringify(result.messages)}`)
+            .toMatch(/Invoice-[A-Z]+-\d+-\d+/);
+        console.log(`[${tag}] validation shown: ${JSON.stringify(result.messages)}`);
+    };
 
     test('a duplicate Invoice reference is refused at creation @Invoice @Validation @S126', async ({ page }) => {
         test.setTimeout(60 * 60 * 1000); // 60 min — builds a full chain to a GRN first
@@ -59,16 +102,20 @@ test.describe('Invoice — reference validation (CAPP)', () => {
         // ...and from an ACTIVE invoice of the same supplier: a cancelled invoice's
         // reference is free to reuse, so it is no duplicate (see the helper).
         // Read BEFORE the chain: it is cheap, and fails fast if none exists.
-        const duplicate = await a.readActiveInvoiceReference(data, data.sourcing.supplierSearch);
+        duplicate = await a.readActiveInvoiceReference(data, data.sourcing.supplierSearch);
 
         // A fresh PO, received in full and with nothing invoiced. The submit below
         // is always REFUSED, so the PO is never consumed. S126_PO_CODE / S126_PO_ID
         // skip the build and reuse a known PO for a quick rerun — it must be under
         // 45 days old, have an Inwarded GRN and uninvoiced qty.
-        let po = null;
         if (process.env.S126_PO_CODE && process.env.S126_PO_ID) {
             po = { code: process.env.S126_PO_CODE,
                    url: `https://nse-capp-uat.aerchain.io/purchase-orders/${process.env.S126_PO_ID}` };
+            // Item Matching looks for savedGrn, which belongs to another PO here;
+            // without it the first GRN offered (this PO's own) is matched.
+            const saved = JSON.parse(fs.readFileSync(fixturePath(), 'utf-8'));
+            delete saved.savedGrn;
+            fs.writeFileSync(fixturePath(), JSON.stringify(saved, null, 4) + '\n');
         } else {
             // readActiveInvoiceReference leaves us on a v3 invoice page; the chain
             // starts with the v4 CXO tab, which only exists on the app home.
@@ -78,43 +125,22 @@ test.describe('Invoice — reference validation (CAPP)', () => {
         console.log(`[S126] using PO ${po?.code ?? '(freshly built)'}, deliberately re-using invoice number "${duplicate}"`);
 
         // Create a second invoice against that PO, from CAPP.
-        await a.openSavedPurchaseOrder(data, po);
-        await a.clickPoCreateInvoice();
-        await a.submitSelectPoItemsForInvoice();
-        await a.confirmInvoiceCreation();
-        await a.uploadInvoiceDocument(data);
+        await expectReferenceRefused(a, duplicate, 'S126');
+    });
 
-        // Fill the header NORMALLY first — fillInvoiceDetails does the Invoice
-        // Number *and* the mandatory Invoice Date. Setting only the number left
-        // the date empty, and the submit was then refused for "Invoice Date is
-        // Mandatory" (observed 2026-09-07) — a refusal that has nothing to do
-        // with the duplicate reference and would have been scored as one.
-        await a.fillInvoiceDetails(data);
-        // Now overwrite the reference with a known collision. `duplicate` was read
-        // BEFORE this call, because fillInvoiceDetails bumps the stored number.
-        await a.fillInvoiceNumberExactly(duplicate);
-        await a.setInvoiceGeneralDetailsNo();
-        // Match the GRN exactly as a normal invoice does, so the ONLY thing wrong
-        // with this invoice is the duplicate reference — any other refusal would
-        // be indistinguishable from the one this test is trying to observe.
-        await a.matchGrnInItemMatching();
+    // CS-2579 (Dec 2026): the check compared references case-sensitively, so
+    // 26MY-Adm-MH-H was accepted beside 26MY-ADM-MH-H and both were accounted.
+    test('the same reference in different letter case is still refused as a duplicate @Invoice @Validation @CS2579', async ({ page }) => {
+        test.setTimeout(20 * 60 * 1000);
 
-        const result = await a.submitInvoiceExpectingDuplicateRejection();
+        const a = new NSEFoundationActions(page);
+        await page.setViewportSize({ width: 1800, height: 900 });
+        await a.openApp(data);
 
-        expect(result.refused, 'the duplicate reference was accepted').toBeTruthy();
-        // A silent block is a real finding, not a pass: the scenario says a
-        // VALIDATION is displayed, so name it rather than letting it slide.
-        expect(result.silent,
-            'the duplicate reference was refused SILENTLY — the invoice stayed on /invoices/new with no '
-            + `validation message. Error-shaped text found: ${JSON.stringify(result.errish ?? [])}`)
-            .toBeFalsy();
-        // The message must name the invoice it collided with — that is what makes it
-        // actionable, and it proves the app matched against the RIGHT invoice
-        // rather than just rejecting on any duplicate-ish condition.
-        expect(result.messages.join(' '),
-            `the duplicate validation does not reference an existing invoice code: ${JSON.stringify(result.messages)}`)
-            .toMatch(/Invoice-[A-Z]+-\d+-\d+/);
-        console.log(`[S126] validation shown: ${JSON.stringify(result.messages)}`);
+        const recased = duplicate.toLowerCase();
+        expect(recased, `"${duplicate}" has no capital letters, so there is no other letter case to try`)
+            .not.toBe(duplicate);
+        await expectReferenceRefused(a, recased, 'CS2579');
     });
 
     // ── (b) THE REVIEW-STAGE HALF — NOT YET AUTOMATED ────────────────────────

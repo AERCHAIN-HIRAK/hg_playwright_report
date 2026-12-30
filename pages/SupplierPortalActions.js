@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { serverToday, waitForInvoiceExtraction } from './waitHelpers';
+import { serverToday, waitForInvoiceExtraction, answerBlankRetention } from './waitHelpers';
 import { SupplierPortal_Locators as S } from './SupplierPortalLocators';
 import fs from 'fs';
 import ExcelJS from 'exceljs';
@@ -923,6 +923,7 @@ export class SupplierPortalActions {
         await this.page.waitForTimeout(2500);
         const open = /\/invoices\/\d+\/edit/.test(this.page.url());
         console.log(`[${tag}] review edit page ${open ? 'open' : 'NOT open'} (${this.page.url()})`);
+        if (open) await answerBlankRetention(this.page, tag);
         return open;
     }
 
